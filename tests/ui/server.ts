@@ -26,8 +26,9 @@ async function start() {
     await once(backend, 'listening');
     const address = backend.address();
     if (!address || typeof address === 'string') throw new Error('Missing test backend port');
+    process.env.PORT = String(address.port);
     const vite = await createServer({ root: path.join(project, 'frontend'), configFile: path.join(project, 'frontend/vite.config.ts'),
-        server: { host: '127.0.0.1', port: 5178, strictPort: true, proxy: { '/api': { target: `http://127.0.0.1:${address.port}`, changeOrigin: true } } } });
+        server: { host: '127.0.0.1', port: 5178, strictPort: true } });
     await vite.listen();
     const stop = async () => {
         await vite.close();

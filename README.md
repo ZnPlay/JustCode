@@ -121,7 +121,7 @@ When upgrading from an older version, JustCode backs up legacy `progress.json` f
 
 ## Development
 
-The React workspace uses the Monaco editor. Vite forwards `/api` requests to Express at `127.0.0.1:3000`. One backend owns the practice database. On Submit, it reads the problem’s tests, saves the code in SQLite, and runs the Java or Python solution in a temporary directory. It writes the verdict and solve status together. On restart, pending submissions appear as **Interrupted**.
+The React workspace uses the Monaco editor. Vite forwards `/api` to Express on the local `PORT` (default `3000`). One backend owns the practice database. On Submit, it reads the problem’s tests, saves the code in SQLite, and runs the Java or Python solution in a temporary directory. It writes the verdict and solve status together. On restart, pending submissions appear as **Interrupted**.
 
 | To change | Start here |
 | --- | --- |
@@ -165,7 +165,7 @@ On macOS/Linux, start with `JUSTCODE_SANDBOX_MODE=docker npm run dev`. In PowerS
 - For **retryable submissions**, supply a new UUID as `submissionId` for each attempt. Retry the same problem, language, and code with the same ID to retrieve the stored result. HTTP 202 means judging is in progress. Reusing an ID with different content returns 409.
 - The **judge** compares arrays in order, accepts object keys in any order, and compares floating-point values exactly. The API preserves integers beyond JavaScript’s safe range. Use a lossless JSON parser to read them. Java uses signed 32-bit `int` and 64-bit `long`. Metadata `float` maps to a finite `double`. [Numeric rules](backend/src/services/numericContract.ts) · [JSON handling](backend/src/shared/json.ts)
 - Run and Submit share **two execution slots**. HTTP 429 means both are busy. Compilation or syntax checking gets up to 10 seconds, each case up to 1 second, and the whole compile-and-test sequence shares a 60-second budget. [Judge and Docker defaults](backend/src/constants.ts)
-- If you change the **backend port** with `PORT`, update Vite’s `/api` target too. Override the images with `JUSTCODE_JAVA_SANDBOX_IMAGE` or `JUSTCODE_PYTHON_SANDBOX_IMAGE`. [Vite proxy](frontend/vite.config.ts) · [Container settings](backend/src/services/sandboxRunner.ts)
+- Override the images with `JUSTCODE_JAVA_SANDBOX_IMAGE` or `JUSTCODE_PYTHON_SANDBOX_IMAGE`. [Container settings](backend/src/services/sandboxRunner.ts)
 
 </details>
 

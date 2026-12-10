@@ -121,7 +121,7 @@ class Solution {
 
 ## 開發指南
 
-前端使用 React 和 Monaco 編輯器。Vite 將 `/api` 請求轉送到 `127.0.0.1:3000` 的 Express 後端。每個練習資料庫同時只由一個後端使用。收到 Submit 時，後端讀取該題測資，先將程式碼存進 SQLite，再於暫存目錄執行 Java 或 Python，最後將判題結果和解題狀態一起寫入。後端重啟時，上次尚在判題的提交會標為 **Interrupted**。
+前端使用 React 和 Monaco 編輯器。Vite 透過本機的 `PORT`（預設 `3000`）將 `/api` 請求轉送給 Express。每個練習資料庫同時只由一個後端使用。收到 Submit 時，後端讀取該題測資，先將程式碼存進 SQLite，再於暫存目錄執行 Java 或 Python，最後將判題結果和解題狀態一起寫入。後端重啟時，上次尚在判題的提交會標為 **Interrupted**。
 
 | 想修改的部分 | 從這裡看 |
 | --- | --- |
@@ -165,7 +165,7 @@ macOS／Linux 使用 `JUSTCODE_SANDBOX_MODE=docker npm run dev` 啟動。在 Pow
 - 若要支援**提交重試**，每次新提交都給一個新的 UUID 作為 `submissionId`。重試時沿用相同 ID、題目、語言與程式碼，即可取回該筆結果。HTTP 202 表示仍在判題。以相同 ID 提交不同內容會回傳 409。
 - **比對答案**時，陣列的元素順序須相同，物件的鍵順序可不同，浮點數須精確相等。API 會保留大整數的精度，處理超出 JavaScript 安全整數範圍的值時，請使用能保留精度的 JSON 解析器。Java 的 `int`、`long` 分別是有號 32、64 位元整數，題目型別 `float` 對應有限的 `double`。[數值規則](backend/src/services/numericContract.ts) · [JSON 處理](backend/src/shared/json.ts)
 - Run 和 Submit **共用兩個執行名額**，HTTP 429 表示兩個名額都在使用中。編譯或語法檢查上限為 10 秒，每筆測資上限為 1 秒，整次編譯與測試共用 60 秒。[判題與 Docker 預設值](backend/src/constants.ts)
-- 如果用 `PORT` 更改**後端連接埠**，請一併調整 Vite 的 `/api` 代理目標。可透過 `JUSTCODE_JAVA_SANDBOX_IMAGE`、`JUSTCODE_PYTHON_SANDBOX_IMAGE` 指定映像檔。[Vite 代理設定](frontend/vite.config.ts) · [容器設定](backend/src/services/sandboxRunner.ts)
+- 可透過 `JUSTCODE_JAVA_SANDBOX_IMAGE`、`JUSTCODE_PYTHON_SANDBOX_IMAGE` 指定映像檔。[容器設定](backend/src/services/sandboxRunner.ts)
 
 </details>
 

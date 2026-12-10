@@ -2,12 +2,14 @@
     "compilerOptions": {
         // Enable project references so the frontend configuration can reference the Vite config project.
         "composite": true,
+        "rootDir": "..",
         "skipLibCheck": true,
         "module": "ESNext",
         "moduleResolution": "bundler",
         "allowSyntheticDefaultImports": true
     },
     "include": [
-        "vite.config.ts"
+        "vite.config.ts",
+        "../backend/src/shared/backendPort.ts"
     ]
 }

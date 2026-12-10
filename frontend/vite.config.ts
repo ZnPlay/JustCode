@@ -2,10 +2,11 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { getBackendPort } from '../backend/src/shared/backendPort'
 
 const require = createRequire(import.meta.url)
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
     plugins: [react()],
     resolve: {
         // Monaco ships a private sanitizer copy; route that exact import to our
@@ -15,14 +16,14 @@ export default defineConfig({
             replacement: path.join(path.dirname(require.resolve('dompurify')), 'purify.es.mjs'),
         }],
     },
-    server: {
+    server: command === 'serve' ? {
         port: 5173,
         proxy: {
             // Proxy relative API requests to the local backend during development.
             '/api': {
-                target: 'http://127.0.0.1:3000',
+                target: `http://127.0.0.1:${getBackendPort()}`,
                 changeOrigin: true,
             },
         },
-    },
-})
+    } : undefined,
+}))
