@@ -14,13 +14,16 @@ test('Vite backend proxy configuration', async t => {
 
     const root = join(process.cwd(), 'frontend');
     const config = join(root, 'vite.config.ts');
-    for (const port of ['0', '1.5', '65536']) {
-        await t.test(`serve rejects PORT=${port} before accepting requests`, async () => {
+    for (const port of ['0', '1.5', '65536', 'invalid']) {
+        await t.test(`serve and preview reject PORT=${port} before accepting requests`, async () => {
             process.env.PORT = port;
-            await assert.rejects(
-                () => loadConfigFromFile({ command: 'serve', mode: 'development' }, config, root, 'silent'),
-                /\bport\b/i,
-            );
+            for (const isPreview of [false, true]) {
+                const mode = isPreview ? 'production' : 'development';
+                await assert.rejects(
+                    () => loadConfigFromFile({ command: 'serve', mode, isPreview }, config, root, 'silent'),
+                    /\bport\b/i,
+                );
+            }
         });
     }
 
@@ -30,14 +33,25 @@ test('Vite backend proxy configuration', async t => {
         assert.ok(loaded);
     });
 
-    await t.test('preview proxies /api to the default backend and rewrites the host header', async () => {
-        delete process.env.PORT;
-        const { preview } = await resolveConfig(
-            { root, configFile: config, logLevel: 'silent' }, 'serve', 'production', 'production', true,
-        );
-        const proxy = preview.proxy?.['/api'];
-        assert.ok(proxy && typeof proxy === 'object', 'preview must configure the /api proxy');
-        assert.equal(new URL(String(proxy.target)).href, 'http://127.0.0.1:3000/');
-        assert.equal(proxy.changeOrigin, true);
-    });
+    for (const port of [undefined, '1', '04187', '65535']) {
+        await t.test(`development and preview proxy /api with PORT=${port ?? 'unset'}`, async () => {
+            if (port === undefined) delete process.env.PORT;
+            else process.env.PORT = port;
+            const options = { root, configFile: config, logLevel: 'silent' as const };
+            const dev = await resolveConfig(options, 'serve');
+            const preview = await resolveConfig(options, 'serve', 'production', 'production', true);
+
+            assert.equal(dev.server.port, 5173);
+            assert.equal(preview.preview.port, 4173);
+            const target = new URL(`http://127.0.0.1:${port ?? '3000'}`);
+            for (const server of [dev.server, preview.preview]) {
+                const proxy = server.proxy?.['/api'];
+                assert.ok(proxy && typeof proxy === 'object', 'missing /api proxy');
+                assert.equal(new URL(String(proxy.target)).href, target.href);
+                assert.equal(proxy.changeOrigin, true);
+                const request = '/api/problems?q=two%20words&limit=5';
+                assert.equal(proxy.rewrite ? proxy.rewrite(request) : request, request);
+            }
+        });
+    }
 });

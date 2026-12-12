@@ -121,7 +121,7 @@ class Solution {
 
 ## 開發指南
 
-前端使用 React 和 Monaco 編輯器。Vite 透過本機的 `PORT`（預設 `3000`）將 `/api` 請求轉送給 Express。每個練習資料庫同時只由一個後端使用。收到 Submit 時，後端讀取該題測資，先將程式碼存進 SQLite，再於暫存目錄執行 Java 或 Python，最後將判題結果和解題狀態一起寫入。後端重啟時，上次尚在判題的提交會標為 **Interrupted**。
+每個練習資料庫同時只由一個後端使用。[Vite 代理](tests/vite-config.test.ts)、[提交交易](tests/submissions-api.test.ts)與[重啟復原](tests/practice.test.ts)均有回歸測試。
 
 | 想修改的部分 | 從這裡看 |
 | --- | --- |
@@ -132,15 +132,12 @@ class Solution {
 
 ### 建置與測試
 
-請在專案根目錄執行以下指令。完整測試需要 Java 和 Python。持續整合（CI）在 Linux 上使用 Node.js 22、JDK 17 與 Python 3.11 執行完整測試，另在 Linux、macOS 和 Windows 測試 SQLite 儲存功能。
+請在專案根目錄執行以下指令。完整測試需要 Java 和 Python。
 
 | 用途 | 指令 |
 | --- | --- |
-| 型別檢查、回歸測試與建置 | 依序執行 `npm run typecheck`、`npm test`、`npm run build` |
 | 瀏覽器測試 | 首次執行 `npx playwright install chromium` 安裝 Chromium，再執行 `npm run test:ui` |
-| 單獨啟動前端或後端 | `npm run dev:frontend` 或 `npm run dev:backend` |
 | 預覽建置結果 | 建置後，在一個終端機執行 `npm run start:backend`，另一個執行 `npm run preview --workspace=frontend`，開啟 Vite 顯示的網址。 |
-| 清理已安裝的套件、建置產物與暫存檔 | `npm run clean` |
 | 使用 macOS／Linux 輔助腳本 | [安裝套件](install.sh) · [互動式清理](uninstall.sh) |
 
 送出 pull request 時，請說明改動及已執行的檢查。若要在推送前檢查提交內容是否夾帶本機練習檔案，可在自己的專案副本執行 `git config --local core.hooksPath .githooks` 啟用檢查。[CI 流程](.github/workflows/verify.yml) · [測試目錄](tests/) · [npm 指令](package.json) · [推送前檢查](.githooks/pre-push)

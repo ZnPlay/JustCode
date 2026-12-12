@@ -121,7 +121,7 @@ When upgrading from an older version, JustCode backs up legacy `progress.json` f
 
 ## Development
 
-The React workspace uses the Monaco editor. Vite forwards `/api` to Express on the local `PORT` (default `3000`). One backend owns the practice database. On Submit, it reads the problem’s tests, saves the code in SQLite, and runs the Java or Python solution in a temporary directory. It writes the verdict and solve status together. On restart, pending submissions appear as **Interrupted**.
+Use one backend per practice database. See the tests for [Vite routing](tests/vite-config.test.ts), [submission transactions](tests/submissions-api.test.ts), and [restart recovery](tests/practice.test.ts).
 
 | To change | Start here |
 | --- | --- |
@@ -132,15 +132,12 @@ The React workspace uses the Monaco editor. Vite forwards `/api` to Express on t
 
 ### Build and test
 
-Run these commands from the project root. Install both language runtimes for the full suite. CI runs it on Linux with Node.js 22, JDK 17, and Python 3.11, and tests SQLite storage on Linux, macOS, and Windows.
+Run commands from the project root. The full suite needs both Java and Python.
 
 | Task | Commands |
 | --- | --- |
-| Check types, run regression tests, and build | `npm run typecheck`, `npm test`, then `npm run build` |
 | Run browser tests | Install Chromium once with `npx playwright install chromium`, then run `npm run test:ui` |
-| Start one development server | `npm run dev:frontend` or `npm run dev:backend` |
 | Preview the build | After building, run `npm run start:backend` in one terminal and `npm run preview --workspace=frontend` in another. Open the URL Vite prints. |
-| Clean installed packages, builds, and temporary files | `npm run clean` |
 | Use the macOS/Linux helpers | [Install dependencies](install.sh) · [Interactive cleanup](uninstall.sh) |
 
 For a pull request, describe the change and the checks you ran. To enable the optional pre-push check for local practice files in your clone, run `git config --local core.hooksPath .githooks`. [CI workflow](.github/workflows/verify.yml) · [Tests](tests/) · [npm scripts](package.json) · [Pre-push check](.githooks/pre-push)
