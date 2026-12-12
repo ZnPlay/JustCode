@@ -14,25 +14,28 @@ export function invalidInput(message: string): Error & { code: string } {
     return Object.assign(new Error(message), { code: 'EINVAL' });
 }
 
-// Serialize mutations for each problem across service instances in this process.
-// Multiple backend processes are not coordinated by this map.
-const mutations = new Map<string, Promise<void>>();
+const READ_BATCH_SIZE = 16;
+const largeRead = { background: Symbol('background read'), interactive: Symbol('interactive read') };
+export type ReadGroup = keyof typeof largeRead;
 
-export async function withStorageLock<T>(key: string, action: () => Promise<T>): Promise<T> {
-    const previous = mutations.get(key) ?? Promise.resolve();
+// Coordinate per-problem mutations and large reads across service instances in this process.
+const locks = new Map<string | symbol, Promise<void>>();
+
+export async function withStorageLock<T>(key: string | symbol, action: () => Promise<T>): Promise<T> {
+    const previous = locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => { release = resolve; });
-    mutations.set(key, current);
+    locks.set(key, current);
     await previous;
     try {
         return await action();
     } finally {
         release();
-        if (mutations.get(key) === current) mutations.delete(key);
+        if (locks.get(key) === current) locks.delete(key);
     }
 }
 
-export async function readTextFile(filePath: string): Promise<string> {
+export async function readTextFile(filePath: string, group: ReadGroup = 'interactive'): Promise<string> {
     const entry = await fs.lstat(filePath);
     if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('Data path must point to a regular file');
     // O_NOFOLLOW rejects a final path component replaced by a symlink after lstat.
@@ -42,7 +45,11 @@ export async function readTextFile(filePath: string): Promise<string> {
         if (!stat.isFile() || stat.size > MAX_DATA_BYTES) {
             throw new Error('Data file must be a regular file no larger than 64 MB');
         }
-        return await file.readFile('utf-8');
+        // Keep an interactive read available during catalog scans and testcase imports.
+        if (stat.size > MAX_DATA_BYTES / READ_BATCH_SIZE) {
+            return await withStorageLock(largeRead[group], async () => (await file.readFile()).toString('utf8'));
+        }
+        return await file.readFile('utf8');
     } finally {
         await file.close();
     }
@@ -51,8 +58,8 @@ export async function readTextFile(filePath: string): Promise<string> {
 // Limit concurrent reads so a large problem library does not open every file at once.
 export async function mapInBatches<T, U>(items: T[], read: (item: T) => Promise<U>): Promise<U[]> {
     const results: U[] = [];
-    for (let offset = 0; offset < items.length; offset += 16) {
-        results.push(...await Promise.all(items.slice(offset, offset + 16).map(read)));
+    for (let offset = 0; offset < items.length; offset += READ_BATCH_SIZE) {
+        results.push(...await Promise.all(items.slice(offset, offset + READ_BATCH_SIZE).map(read)));
     }
     return results;
 }

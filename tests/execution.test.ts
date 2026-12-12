@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { JavaExecutor } from '../backend/src/services/javaExecutor';
 import { PythonExecutor } from '../backend/src/services/pythonExecutor';
 import { executeTestcases, parseTestcaseOutput } from '../backend/src/services/executionUtils';
+import { normalizeTestcases } from '../backend/src/services/numericContract';
 import { ProblemMetadata } from '../backend/src/types';
 import { RESULT_SEPARATOR, RESULT_END_SEPARATOR } from '../backend/src/constants';
 
@@ -122,6 +123,32 @@ test('both runners retain normal logging after the result frame', { skip: !hasJa
     for (const result of [python, java]) {
         assert.equal(result.status, 'AC', stringifyJson(result));
         assert.match(result.debugOutput || '', /cleanup complete 中文😀/);
+    }
+});
+
+test('plain integers preserve zero and precision across the short-token boundary', () => {
+    assert.deepEqual(parseJson('[-0,0,-999999999999999,999999999999999,1000000000000000,9007199254740992,"123",1.25,2e-2]'),
+        [0, 0, -999999999999999, 999999999999999, 1000000000000000, 9007199254740992n, '123', 1.25, 0.02]);
+});
+
+test('integer array validation keeps language bounds, indexed errors and independent arrays', () => {
+    const bounds = [-2147483648, 0, 2147483647];
+    const cases = [{ input: { data: bounds }, output: bounds }];
+    const [copy] = normalizeTestcases(cases, metadata('Integer []'), 'java');
+    assert.deepEqual(copy, cases[0]);
+    assert.notEqual(copy.input.data, bounds);
+    assert.notEqual(copy.output, bounds);
+    for (const [type, outside] of [
+        ['int', -2147483649], ['integer', 2147483648], ['long', -9223372036854775809n], ['long', 9223372036854775808n],
+    ] as const) {
+        const nested = [{ input: { data: [[1], [2, outside]] }, output: null }];
+        const problem = metadata(type + '[][]');
+        assert.deepEqual(normalizeTestcases(nested, problem, 'python3'), nested);
+        assert.throws(() => normalizeTestcases(nested, problem, 'java'), /Testcase 1 input\.data\[1\]\[1\]: value is outside Java/);
+    }
+    for (const invalid of [null, 0.5, Number.MAX_SAFE_INTEGER + 1, parseJson('1.00000000000000001')]) {
+        const bad = [{ input: { data: bounds }, output: [0, invalid] }];
+        assert.throws(() => normalizeTestcases(bad, metadata('int[]')), /Testcase 1 output\[1\]:/);
     }
 });
 

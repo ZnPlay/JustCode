@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FC } from 'react';
-import type { ProblemProgress, SolveRecord } from '../types';
+import type { SolveRecord } from '../types';
 
 interface SolveStatsPanelProps {
-    progress: ProblemProgress | null;
+    records: SolveRecord[];
     attemptStartedAt: number;
 }
 
@@ -29,8 +29,6 @@ const getSubmitDuration = (record: SolveRecord): number => {
     // Browser request timings and server judge durations are independent measurements.
     return record.submitDurationMs ?? Number.POSITIVE_INFINITY;
 };
-
-const EMPTY_SOLVE_RECORDS: SolveRecord[] = [];
 
 const formatSolvedAt = (value: string): string => {
     const date = new Date(value);
@@ -59,10 +57,9 @@ const rankRecords = (records: SolveRecord[]) => {
 };
 
 // Show local accepted-submission history and the current wall-clock attempt time.
-const SolveStatsPanel: FC<SolveStatsPanelProps> = ({ progress, attemptStartedAt }) => {
+const SolveStatsPanel: FC<SolveStatsPanelProps> = ({ records, attemptStartedAt }) => {
     const [expanded, setExpanded] = useState(false);
     const [currentElapsedMs, setCurrentElapsedMs] = useState(() => Date.now() - attemptStartedAt);
-    const records = progress?.solveRecords ?? EMPTY_SOLVE_RECORDS;
     const {
         rankedRecords,
         latestRecord,

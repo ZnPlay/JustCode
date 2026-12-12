@@ -1,6 +1,6 @@
 import { stringifyJson } from '../../../backend/src/shared/json';
-import { useEffect, useMemo, useState, type FC } from 'react';
-import { Problem } from '../types';
+import { memo, useEffect, useState, type FC } from 'react';
+import { Problem, Testcase } from '../types';
 import HiddenTestcaseModal from './HiddenTestcaseModal';
 
 interface TestcaseTabProps {
@@ -10,6 +10,26 @@ interface TestcaseTabProps {
     onInputModeChange: (mode: 'visible' | 'custom') => void;
     onCustomInputChange: (value: string) => void;
 }
+
+// Unmount the formatted strings when the user switches to custom input.
+const VisibleTestcase = memo(function VisibleTestcase({ testcase }: { testcase: Testcase }) {
+    return (
+        <div>
+            <div className="testcase-display">
+                <div className="testcase-label">Input:</div>
+                <div className="testcase-value">
+                    {Object.entries(testcase.input).map(([key, value]) => (
+                        <div key={key}>{key} = {stringifyJson(value)}</div>
+                    ))}
+                </div>
+            </div>
+            <div className="testcase-display">
+                <div className="testcase-label">Expected Output:</div>
+                <div className="testcase-value">{stringifyJson(testcase.output)}</div>
+            </div>
+        </div>
+    );
+});
 
 const TestcaseTab: FC<TestcaseTabProps> = ({
     problem,
@@ -22,16 +42,6 @@ const TestcaseTab: FC<TestcaseTabProps> = ({
     const [selectedTestcase, setSelectedTestcase] = useState(0);
     const [showHiddenTests, setShowHiddenTests] = useState(false);
     const selectedVisibleTestcase = problem.visibleTestcases[selectedTestcase];
-    const selectedInputRows = useMemo(() => {
-        if (!selectedVisibleTestcase) return [];
-        return Object.entries(selectedVisibleTestcase.input).map(
-            ([key, value]) => [key, stringifyJson(value)] as const
-        );
-    }, [selectedVisibleTestcase]);
-    const selectedExpectedOutput = useMemo(() => {
-        // Expected output is display-only here; execution reads testcases from the backend files.
-        return selectedVisibleTestcase ? stringifyJson(selectedVisibleTestcase.output) : '';
-    }, [selectedVisibleTestcase]);
 
     // Reset an out-of-range selection if the supplied visible testcase list shrinks.
     useEffect(() => {
@@ -83,22 +93,7 @@ const TestcaseTab: FC<TestcaseTabProps> = ({
 
             {inputMode === 'visible' ? (
                 selectedVisibleTestcase ? (
-                    <div>
-                        <div className="testcase-display">
-                            <div className="testcase-label">Input:</div>
-                            <div className="testcase-value">
-                                {selectedInputRows.map(([key, value]) => (
-                                    <div key={key}>{key} = {value}</div>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="testcase-display">
-                            <div className="testcase-label">Expected Output:</div>
-                            <div className="testcase-value">
-                                {selectedExpectedOutput}
-                            </div>
-                        </div>
-                    </div>
+                    <VisibleTestcase testcase={selectedVisibleTestcase} />
                 ) : (
                     <div className="result-empty-state">No visible testcases available.</div>
                 )
@@ -124,4 +119,4 @@ const TestcaseTab: FC<TestcaseTabProps> = ({
     );
 };
 
-export default TestcaseTab;
+export default memo(TestcaseTab);

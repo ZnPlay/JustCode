@@ -84,6 +84,108 @@ test('keyboard links enter bundled problems; delete keeps the list route', async
     await expect(page.locator('.delete-icon')).toHaveCount(0);
 });
 
+test('the list defers the description and editing preserves the selected editorial example', async ({ page }) => {
+    const saves = await setup(page);
+    let requestedDescription = false;
+    page.on('request', request => {
+        if (new URL(request.url()).pathname.endsWith('/ProblemDescription.tsx')) requestedDescription = true;
+    });
+    const editorial = ['```java', 'return a + b;', '```', '', '```python', 'return a + b', '```'].join('\n');
+    await page.route('**/api/problems/add-two-integers', route => route.fulfill({ json: { ...problem, editorial } }));
+    await page.goto('/problems');
+    const link = page.getByRole('link', { name: metadata.title });
+    await expect(link).toBeVisible();
+    expect(requestedDescription).toBe(false);
+    await link.focus();
+    await expect(page.locator('#description-prefetch[rel="modulepreload"]')).toHaveAttribute('href', /ProblemDescription\.tsx$/);
+    await expect(page).toHaveURL(/\/problems$/);
+    await link.click();
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    await page.getByRole('button', { name: 'Editorial', exact: true }).click();
+    expect(requestedDescription).toBe(true);
+    const python = page.getByRole('button', { name: 'Python3', exact: true });
+    await python.click();
+    const draft = 'class Solution { /* working */ }';
+    await monacoAction(page, 'edit', draft);
+    await expect.poll(() => saves.at(-1)?.code.java).toBe(draft);
+    await expect(python).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.code-group-pre')).toHaveText('return a + b');
+    await page.getByRole('button', { name: 'Description', exact: true }).click();
+    await expect(page.locator('.example-content').first()).toHaveText('a = 1, b = 2');
+});
+
+test('direct navigation keeps editing available during description loading and recovers after a failed download', async ({ page }) => {
+    await setup(page);
+    const download = deferredRoute();
+    const first = deferredRoute();
+    const latest = deferredRoute();
+    const writes: string[] = [];
+    let stored = null;
+    await page.route('**/api/progress/add-two-integers', route => {
+        if (route.request().method() === 'PUT') {
+            const body = route.request().postDataJSON();
+            writes.push(body.code.java);
+            if (writes.length === 1) return first.handle(route);
+            if (writes.length === 2) return latest.handle(route);
+            stored = body;
+        }
+        return route.fulfill({ json: stored });
+    });
+    await page.route('**/src/components/ProblemDescription.tsx*', download.handle, { times: 1 });
+    await page.goto('/problems/add-two-integers', { waitUntil: 'domcontentloaded' });
+    await download.ready;
+    await expect(page.getByText('Loading description...')).toBeVisible();
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    const initial = 'class Solution { /* pending */ }';
+    await monacoAction(page, 'edit', initial);
+    await first.ready;
+    await download.abort();
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load the problem description' })).toBeVisible();
+    const reload = page.getByRole('button', { name: 'Reload page' });
+    await reload.click();
+    await expect(page.getByRole('button', { name: 'Saving changes...' })).toBeDisabled();
+    const draft = 'class Solution { /* latest edit */ }';
+    await monacoAction(page, 'edit', draft);
+    await first.succeed({});
+    await latest.ready;
+    expect(writes).toEqual([initial, draft]);
+    await latest.finish(500);
+    await expect(page.getByRole('button', { name: 'Retry save' })).toBeVisible();
+    expect(await monacoAction(page, 'value')).toBe(draft);
+    await reload.click();
+    await expect(page.getByRole('heading', { name: metadata.title })).toBeVisible();
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    expect(await monacoAction(page, 'value')).toBe(draft);
+    expect(writes).toEqual([initial, draft, draft]);
+});
+
+test('reloading waits for drafts from previous routes and stays on the page after a failed write', async ({ page }) => {
+    const saves = await setup(page);
+    const pending = deferredRoute();
+    await page.route('**/src/components/ProblemDescription.tsx*', route => route.abort('failed'));
+    await page.route('**/api/progress/add-two-integers', route =>
+        route.request().method() === 'PUT' ? pending.handle(route) : route.fallback());
+    await page.goto('/problems/second');
+    await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+    await page.getByRole('link', { name: 'Problems', exact: true }).click();
+    await page.getByRole('link', { name: metadata.title }).click();
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    const draft = 'class Solution { /* other pending draft */ }';
+    await monacoAction(page, 'edit', draft);
+    await page.evaluate(() => window.history.go(-2));
+    await page.waitForURL('**/problems/second');
+    await pending.ready;
+    await page.getByRole('button', { name: 'Reload page' }).click();
+    await expect(page.getByRole('button', { name: 'Saving changes...' })).toBeDisabled();
+    await pending.finish(500);
+    await expect(page).toHaveURL(/\/problems\/second$/);
+    await page.unroute('**/api/progress/add-two-integers');
+    await page.getByRole('link', { name: 'Reopen add-two-integers to retry' }).click();
+    await expect.poll(() => saves.at(-1)?.code.java).toBe(draft);
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    expect(await monacoAction(page, 'value')).toBe(draft);
+});
+
 test('mobile problem cards retain column names and readable practice status', async ({ page }) => {
     await setup(page);
     await page.goto('/problems');
@@ -384,6 +486,10 @@ test('lossless numbers remain distinct in results, custom input, and downloaded 
     await openWorkspace(page);
     await page.getByRole('button', { name: 'Custom Input', exact: true }).click();
     expect(await page.getByLabel('Enter your custom input (JSON format):').inputValue()).toContain('9007199254740993');
+    await page.getByRole('button', { name: 'Case 1', exact: true }).click();
+    await expect(page.locator('.testcase-value').first()).toContainText('a = 9007199254740993');
+    await expect(page.locator('.testcase-value').last()).toHaveText('9007199254740993');
+    await page.getByRole('button', { name: 'Custom Input', exact: true }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(page.locator('.testcase-result-value').nth(0)).toHaveText('9007199254740992');
     await expect(page.locator('.testcase-result-value').nth(1)).toHaveText('9007199254740993');

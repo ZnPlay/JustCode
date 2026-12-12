@@ -3,6 +3,9 @@ import { isLosslessNumber, LosslessNumber, parse, stringify } from 'lossless-jso
 // JSON integer tokens remain integers on disk and over HTTP. BigInt is only the
 // in-memory representation; numeric-looking strings remain strings.
 function parseNumber(token: string): number | bigint | LosslessNumber {
+    // All plain integers up to 15 digits are exact as numbers. Keep -0 canonical.
+    if (/^-?\d{1,15}$/.test(token)) return token === '-0' ? 0 : Number(token);
+
     const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token)!;
     const fraction = match[3] || '';
     const digits = match[2] + fraction;

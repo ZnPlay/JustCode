@@ -33,6 +33,12 @@ export function createProgressPersistence(
             }
         },
 
+        // Reloading discards the whole tab, including drafts from previous routes.
+        async waitForSaves(): Promise<string | undefined> {
+            while (pending.size) await wait();
+            return drafts.keys().next().value;
+        },
+
         async read(id: string, load: () => Promise<ProblemProgress | null>) {
             await wait(id);
             const draft = drafts.get(id);

@@ -9,6 +9,18 @@ const PROTECTED_PROBLEMS = new Set(['sort-array', 'add-two-integers']);
 
 const STATUS_LABELS = { none: 'Not started', attempted: 'Attempted', solved: 'Solved' };
 
+// Let the browser fetch and parse the renderer without evaluating it on the list.
+function preloadDescription() {
+    const url = document.querySelector<HTMLMetaElement>('meta[name="description-module"]')?.content;
+    if (!url || document.getElementById('description-prefetch')) return;
+    const link = document.createElement('link');
+    link.id = 'description-prefetch';
+    link.rel = 'modulepreload';
+    link.crossOrigin = 'anonymous';
+    link.href = url;
+    document.head.appendChild(link);
+}
+
 const ProblemList: FC = () => {
     const [problems, setProblems] = useState<ProblemMetadata[]>([]);
     const [progress, setProgress] = useState<Record<string, ProblemProgress['status']>>({});
@@ -179,7 +191,7 @@ const ProblemList: FC = () => {
                     </thead>
                     <tbody role="rowgroup">
                         {problems.map((problem) => (
-                            <tr role="row" key={problem.id} onClick={() => handleProblemClick(problem.id)}>
+                            <tr role="row" key={problem.id} onPointerEnter={preloadDescription} onClick={() => handleProblemClick(problem.id)}>
                                 <td role="cell" className="col-status" aria-label={STATUS_LABELS[progress[problem.id] ?? 'none']}>
                                     {progress[problem.id] === 'solved' && (
                                         <span aria-hidden="true" className="status-icon status-solved" title="Solved">✓</span>
@@ -188,7 +200,12 @@ const ProblemList: FC = () => {
                                         <span aria-hidden="true" className="status-icon status-attempted" title="Attempted">◐</span>
                                     )}
                                 </td>
-                                <td role="cell" className="problem-title"><Link to={`/problems/${problem.id}`} onClick={(event) => event.stopPropagation()}>{problem.title}</Link></td>
+                                <td role="cell" className="problem-title">
+                                    <Link to={`/problems/${problem.id}`} onClick={(event) => event.stopPropagation()}
+                                        onFocus={preloadDescription}>
+                                        {problem.title}
+                                    </Link>
+                                </td>
                                 <td role="cell" className="problem-difficulty">
                                     <span className={`difficulty-badge difficulty-${problem.difficulty.toLowerCase()}`}>
                                         {problem.difficulty}

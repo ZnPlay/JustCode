@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { ProblemService } from '../backend/src/services/problemService';
-import { writeJsonAtomic } from '../backend/src/services/storage';
+import { MAX_DATA_BYTES, readTextFile, writeJsonAtomic } from '../backend/src/services/storage';
 import { ProblemMetadata, ProblemProgress } from '../backend/src/types';
 
 const metadata: ProblemMetadata = {
@@ -62,7 +63,27 @@ test('storage protects existing data and serializes concurrent mutations', async
                 write.mock.restore();
             }
         });
+        await t.test('every problem reader rejects invalid visible cases on disk', async () => {
+            const visibleFile = path.join(problemDir, 'testcases_visible.json');
+            const original = await fs.readFile(visibleFile);
+            try {
+                for (const invalid of [[], [{ input: { n: 1 } }], [{ input: { x: 1 }, output: 1 }]]) {
+                    await fs.writeFile(visibleFile, JSON.stringify(invalid));
+                    assert.deepEqual(await service.getAllProblems(), []);
+                    await assert.rejects(service.getProblem('example'), /Testcase/);
+                    await assert.rejects(service.getProblemForRun('example'), /Testcase/);
+                    await assert.rejects(service.getProblemForExecution('example'), /Testcase/);
+                }
+            } finally {
+                await fs.writeFile(visibleFile, original);
+            }
+        });
         await t.test('corrupt hidden cases block judging and append, while detail and run stay available', async () => {
+            await fs.writeFile(hiddenFile, '[{"input":{"n":1}}]');
+            await assert.rejects(service.getProblemForExecution('example'), /output field/);
+            await assert.rejects(service.importHiddenTestcases('example', {
+                mode: 'append', sourceType: 'content', content: '[{"input":{"n":2},"output":2}]',
+            }), /output field/);
             await fs.writeFile(hiddenFile, '{broken');
             await assert.rejects(service.getProblemForExecution('example'));
             await assert.rejects(service.importHiddenTestcases('example', {
@@ -109,6 +130,94 @@ test('storage protects existing data and serializes concurrent mutations', async
     } finally {
         service.practice.close();
         await fs.rm(root, { recursive: true, force: true });
+    }
+});
+
+test('large file reads within one group do not overlap and a failure releases the next one', async t => {
+    let attempts = 0;
+    let active = 0;
+    let peak = 0;
+    // Simulate near-limit files without allocating them in the test suite.
+    t.mock.method(fs, 'open', async () => ({
+        stat: async () => ({ isFile: () => true, size: MAX_DATA_BYTES }),
+        readFile: async () => {
+            const attempt = ++attempts;
+            peak = Math.max(peak, ++active);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            active--;
+            if (attempt === 1) throw new Error('read failed');
+            return Buffer.from('ok');
+        },
+        close: async () => {},
+    }));
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => readTextFile('package.json')));
+    assert.equal(peak, 1);
+    assert.equal(results.filter(r => r.status === 'rejected').length, 1);
+    assert.equal(results.filter(r => r.status === 'fulfilled' && r.value === 'ok').length, 3);
+});
+
+for (const operation of ['catalog', 'import'] as const) {
+    test(`a stalled ${operation} read allows opening, running and submitting another problem`, async t => {
+        const root = await fs.mkdtemp(path.join(tmpdir(), 'justcode-concurrent-'));
+        const service = await ProblemService.open(root);
+        const started = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const open = fs.open;
+        let background: Promise<number> | undefined;
+        try {
+            await service.saveProblem('slow', { ...data, metadata: { ...metadata, id: 'slow' } });
+            await service.saveProblem('example', data);
+            t.mock.method(fs, 'open', async (...args: Parameters<typeof fs.open>) => {
+                const file = await open(...args);
+                if (path.basename(String(args[0])) === 'testcases_visible.json') {
+                    t.mock.method(file, 'stat', async () => ({ size: MAX_DATA_BYTES, isFile: () => true }));
+                    if (String(args[0]).endsWith(path.join('slow', 'testcases_visible.json'))) {
+                        const read = file.readFile.bind(file);
+                        t.mock.method(file, 'readFile', async () => { started.resolve(); await release.promise; return read(); });
+                    }
+                }
+                return file;
+            });
+            // A shared FIFO would block the interactive reads until the watchdog fires.
+            let timedOut = false;
+            const watchdog = setTimeout(() => {
+                timedOut = true;
+                started.resolve();
+                release.resolve();
+            }, 5000);
+            t.after(() => clearTimeout(watchdog));
+            background = operation === 'catalog'
+                ? service.getAllProblems().then(problems => problems.length)
+                : service.importHiddenTestcases('slow', {
+                    sourceType: 'projectPath', projectPath: 'problems/slow/testcases_visible.json', mode: 'append',
+                }).then(result => result.totalHidden);
+            await started.promise;
+            assert.deepEqual((await service.getProblem('example')).visibleTestcases, data.visibleTestcases);
+            assert.deepEqual((await service.getProblemForRun('example')).visibleTestcases, data.visibleTestcases);
+            const request = { problemId: 'example', language: 'python3' as const, code: 'pass', submissionId: randomUUID() };
+            const admission = await service.admitSubmission(request, () => {});
+            assert.deepEqual(admission.problem?.visibleTestcases, data.visibleTestcases);
+            assert.equal(timedOut, false);
+            release.resolve();
+            assert.equal(await background, operation === 'catalog' ? 2 : 1);
+        } finally {
+            release.resolve();
+            await background;
+            service.practice.close();
+            await fs.rm(root, { recursive: true, force: true });
+        }
+    });
+}
+
+test('large UTF-8 files retain multibyte characters across read boundaries', async () => {
+    const directory = await fs.mkdtemp(path.join(tmpdir(), 'justcode-utf8-'));
+    const file = path.join(directory, 'editorial.md');
+    try {
+        const content = 'a'.repeat(4 * 1024 * 1024 - 1) + '中文😀' + 'b'.repeat(512 * 1024 - 10) + '😀';
+        await fs.writeFile(file, content);
+        assert.equal(await readTextFile(file), content);
+    } finally {
+        await fs.rm(directory, { recursive: true, force: true });
     }
 });
 

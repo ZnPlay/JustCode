@@ -5,12 +5,12 @@ import { CopyButton } from './CopyButton';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCodeGroup from '../plugins/remarkCodeGroup';
-import { Problem, ProblemProgress } from '../types';
+import { Problem, SolveRecord } from '../types';
 import SolveStatsPanel from './SolveStatsPanel';
 
 interface ProblemDescriptionProps {
     problem: Problem;
-    progress: ProblemProgress | null;
+    solveRecords: SolveRecord[];
     attemptStartedAt: number;
 }
 
@@ -189,7 +189,7 @@ const downloadTextFile = (filename: string, content: string) => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, progress, attemptStartedAt }) => {
+const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, solveRecords, attemptStartedAt }) => {
     const [activeTab, setActiveTab] = useState<'description' | 'editorial'>('description');
 
     const handleDownloadDescription = () => {
@@ -240,7 +240,7 @@ const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, progre
                 )}
             </div>
 
-            <SolveStatsPanel progress={progress} attemptStartedAt={attemptStartedAt} />
+            <SolveStatsPanel records={solveRecords} attemptStartedAt={attemptStartedAt} />
 
             <div className="tabs" data-active-tab={activeTab}>
                 <button
@@ -320,4 +320,5 @@ const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, progre
     );
 };
 
-export default ProblemDescription;
+// Editing a draft leaves the problem and its solve history unchanged.
+export default React.memo(ProblemDescription);

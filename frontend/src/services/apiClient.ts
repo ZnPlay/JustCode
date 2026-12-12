@@ -133,6 +133,7 @@ export const problemsApi = {
     },
 
     saveProgress: progressPersistence.save,
+    waitForSaves: progressPersistence.waitForSaves,
     hasUnsavedProgress: progressPersistence.hasUnsavedDrafts,
 
     async deleteProblem(id: string): Promise<void> {

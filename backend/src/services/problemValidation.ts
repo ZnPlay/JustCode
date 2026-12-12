@@ -51,9 +51,11 @@ export function validateTestcases(value: unknown, metadata?: ProblemMetadata, al
         if (!isRecord(item) || !isRecord(item.input) || !Object.prototype.hasOwnProperty.call(item, 'output')) {
             throw new Error(`Testcase ${index + 1} must include an input object and an output field`);
         }
-        if (names && nameSet && (Object.keys(item.input).length !== names.length ||
-            !Object.keys(item.input).every((name) => nameSet.has(name)))) {
-            throw new Error(`Testcase ${index + 1} input keys must exactly match params: ${names.join(', ')}`);
+        if (names && nameSet) {
+            const keys = Object.keys(item.input);
+            if (keys.length !== names.length || !keys.every(name => nameSet.has(name))) {
+                throw new Error(`Testcase ${index + 1} input keys must exactly match params: ${names.join(', ')}`);
+            }
         }
     });
     return normalizeTestcases(value as Testcase[], metadata);

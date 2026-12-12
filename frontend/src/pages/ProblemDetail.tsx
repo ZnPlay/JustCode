@@ -1,8 +1,7 @@
 import { useEffect, useState, useRef, useCallback, lazy, Suspense, type FC } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { canRetrySubmission, getApiErrorMessage, problemsApi } from '../services/apiClient';
-import { Problem, ExecutionResult, Language, ProblemProgress } from '../types';
-import ProblemDescription from '../components/ProblemDescription';
+import { Problem, ExecutionResult, Language, ProblemProgress, SolveRecord } from '../types';
 import ConsolePanel from '../components/ConsolePanel';
 import ResizableSplitPane from '../components/ResizableSplitPane';
 
@@ -10,18 +9,21 @@ const CodeEditor = lazy(() => import('../components/CodeEditor'));
 
 const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
     const [problem, setProblem] = useState<Problem | null>(null);
+    const [description, setDescription] = useState<typeof import('../components/ProblemDescription') | 'failed'>();
     const [code, setCode] = useState('');
     const [selectedLanguage, setSelectedLanguage] = useState<Language>('java');
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [loadRevision, setLoadRevision] = useState(0);
     const [saveError, setSaveError] = useState<string | null>(null);
+    const [reloading, setReloading] = useState(false);
+    const [unsavedProblem, setUnsavedProblem] = useState<string>();
     const [retrySubmission, setRetrySubmission] = useState<string | null>(null);
     const [historyNotice, setHistoryNotice] = useState<string | null>(null);
     const [executionKind, setExecutionKind] = useState<'run' | 'submit' | null>(null);
     const [executionResult, setExecutionResult] = useState<ExecutionResult | null>(null);
     const [activeTab, setActiveTab] = useState<'testcase' | 'result'>('testcase');
-    const [progressSnapshot, setProgressSnapshot] = useState<ProblemProgress | null>(null);
+    const [solveRecords, setSolveRecords] = useState<SolveRecord[]>([]);
     const [attemptStartedAt, setAttemptStartedAt] = useState(() => Date.now());
     const attemptStartedAtRef = useRef(attemptStartedAt);
     const mountedRef = useRef(false);
@@ -30,34 +32,51 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
     // A request is not a saved revision until it succeeds.
     const revisionRef = useRef(0);
     const savedRevisionRef = useRef(0);
-    const requestedRevisionRef = useRef(0);
+    const pendingSaveRef = useRef<{ revision: number; promise: Promise<void> } | null>(null);
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const executionRef = useRef<AbortController | null>(null);
 
-    const flushProgress = useCallback(async () => {
+    const flushProgress = useCallback(() => {
         if (saveTimerRef.current !== null) {
             clearTimeout(saveTimerRef.current);
             saveTimerRef.current = null;
         }
         const snapshot = progressRef.current;
         const revision = revisionRef.current;
-        if (!snapshot || revision <= savedRevisionRef.current || revision === requestedRevisionRef.current) return;
+        if (!snapshot || revision <= savedRevisionRef.current) return;
+        if (pendingSaveRef.current?.revision === revision) return pendingSaveRef.current.promise;
 
-        requestedRevisionRef.current = revision;
         if (mountedRef.current) setSaveError(null);
-        try {
-            await problemsApi.saveProgress(id, snapshot);
+        const promise = problemsApi.saveProgress(id, snapshot).then(() => {
             savedRevisionRef.current = Math.max(savedRevisionRef.current, revision);
-        } catch (error) {
-            // An older failure must not reset the marker for a newer save request.
-            if (revision === requestedRevisionRef.current) {
-                requestedRevisionRef.current = savedRevisionRef.current;
-                if (mountedRef.current) {
-                    setSaveError(getApiErrorMessage(error, 'Unable to save your changes. Please retry.'));
-                }
+        }, error => {
+            if (mountedRef.current && revision === pendingSaveRef.current?.revision) {
+                setSaveError(getApiErrorMessage(error, 'Unable to save your changes. Please retry.'));
             }
-        }
+        }).finally(() => {
+            if (pendingSaveRef.current?.revision === revision) pendingSaveRef.current = null;
+        });
+        pendingSaveRef.current = { revision, promise };
+        return promise;
     }, [id]);
+
+    const reloadAfterSaving = async () => {
+        setReloading(true);
+        setUnsavedProblem(undefined);
+        while (mountedRef.current) {
+            const revision = revisionRef.current;
+            await flushProgress();
+            if (!mountedRef.current || savedRevisionRef.current < revision) break;
+            const unsaved = await problemsApi.waitForSaves();
+            if (!mountedRef.current) return;
+            // An edit can arrive while a different problem's write is pending.
+            if (revision !== revisionRef.current) continue;
+            if (unsaved) setUnsavedProblem(unsaved);
+            else window.location.reload();
+            break;
+        }
+        if (mountedRef.current) setReloading(false);
+    };
 
     const updateProgress = (updates: Partial<ProblemProgress>, immediate = false) => {
         if (!progressRef.current) return;
@@ -66,7 +85,6 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         // accepted submissions must always merge with the newest editor text.
         progressRef.current = next;
         revisionRef.current += 1;
-        setProgressSnapshot(next);
         if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
         if (immediate) {
             void flushProgress();
@@ -96,6 +114,16 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         };
     }, [flushProgress]);
 
+    // A slow or failed Markdown download must not block the editor or draft saves.
+    useEffect(() => {
+        let active = true;
+        void import('../components/ProblemDescription').then(
+            module => { if (active) setDescription(module); },
+            () => { if (active) setDescription('failed'); },
+        );
+        return () => { active = false; };
+    }, []);
+
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
@@ -122,7 +150,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                     revisionRef.current += 1;
                     void flushProgress();
                 }
-                setProgressSnapshot(normalized);
+                setSolveRecords(normalized.solveRecords ?? []);
                 setProblem(data);
                 setSelectedLanguage(language);
                 setCode(normalized.code[language] ?? data.templates[language]);
@@ -219,7 +247,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                         if (!controller.signal.aborted && saved && progressRef.current) {
                             const next = { ...progressRef.current, status: saved.status, solveRecords: saved.solveRecords };
                             progressRef.current = next;
-                            setProgressSnapshot(next);
+                            setSolveRecords(next.solveRecords ?? []);
                         }
                     } catch {
                         if (!controller.signal.aborted) setHistoryNotice('Submission saved. Reopen the problem to refresh its statistics.');
@@ -259,6 +287,25 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         </div>;
     }
 
+    // Browsers can cache a failed dynamic import for the lifetime of the page.
+    const descriptionPane = () => {
+        if (description === 'failed') {
+            return <div className="error-message" role="alert">
+                Could not load the problem description.
+                <button type="button" disabled={reloading} onClick={reloadAfterSaving}>
+                    {reloading ? 'Saving changes...' : 'Reload page'}
+                </button>
+                {unsavedProblem && <p>
+                    Another draft could not be saved.{' '}
+                    <Link to={`/problems/${encodeURIComponent(unsavedProblem)}`}>Reopen {unsavedProblem} to retry</Link>
+                </p>}
+            </div>;
+        }
+        if (!description) return <div className="loading">Loading description...</div>;
+        const ProblemDescription = description.default;
+        return <ProblemDescription problem={problem} solveRecords={solveRecords} attemptStartedAt={attemptStartedAt} />;
+    };
+
     return (
         <div className="problem-workspace">
             <p className="workspace-width-notice">This workspace is designed for desktop windows at least 1200 px wide. Scroll horizontally to reach both panels in a smaller or zoomed window.</p>
@@ -267,9 +314,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                 direction="horizontal"
                 minPrimarySizePx={450}
                 minSecondarySizePx={450}
-                left={
-                    <ProblemDescription problem={problem} progress={progressSnapshot} attemptStartedAt={attemptStartedAt} />
-                }
+                left={descriptionPane()}
                 right={
                     <ResizableSplitPane
                         direction="vertical"

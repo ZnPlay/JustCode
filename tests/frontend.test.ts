@@ -166,7 +166,7 @@ test('problem example data preserves HTML-like text and Markdown punctuation lit
         visibleTestcases: [],
     };
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(ProblemDescription, {
-        problem, progress: null, attemptStartedAt: 0,
+        problem, solveRecords: [], attemptStartedAt: 0,
     })));
     assert.match(html, /&lt;tag&gt;\*literal\*&lt;\/tag&gt;/);
     assert.match(html, /\x60value\x60/);

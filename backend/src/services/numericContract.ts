@@ -3,10 +3,27 @@ import { Language, ProblemMetadata, Testcase } from '../types';
 
 export class FloatingPointRangeError extends Error {}
 
+function isIntegerType(type: string): boolean {
+    return type === 'int' || type === 'integer' || type === 'long';
+}
+
+function isExactInteger(value: unknown): value is number | bigint {
+    return typeof value === 'bigint' || Number.isSafeInteger(value);
+}
+
+function inJavaRange(value: number | bigint, type: string): boolean {
+    return type === 'long'
+        ? value >= -9223372036854775808n && value <= 9223372036854775807n
+        : value >= -2147483648 && value <= 2147483647;
+}
+
 export function normalizeFloatingValue(value: unknown, type: string): unknown {
     const normalized = type.toLowerCase().replace(/\s/g, '');
     if (normalized.endsWith('[]') && Array.isArray(value)) {
-        return value.map(item => normalizeFloatingValue(item, normalized.slice(0, -2)));
+        // Runner output is freshly parsed. Only floating arrays need conversion.
+        if (!normalized.startsWith('float') && !normalized.startsWith('double')) return value;
+        const childType = normalized.slice(0, -2);
+        return value.map(item => normalizeFloatingValue(item, childType));
     }
     if (normalized === 'double' || normalized === 'float') {
         if (typeof value === 'number' || typeof value === 'bigint' || isLosslessNumber(value)) {
@@ -29,16 +46,19 @@ function normalizeValue(value: unknown, type: string, location: string, language
     if (list || array) {
         if (!Array.isArray(value)) throw new Error(`${location}: expected ${type}`);
         const childType = list ? list[1] : normalized.slice(0, -2);
-        return value.map((item, index) => normalizeValue(item, childType, `${location}[${index}]`, language, Boolean(list)));
+        const integers = isIntegerType(childType);
+        return value.map((item, index) => {
+            // Build indexed paths only when an integer needs a diagnostic or nullability check.
+            if (integers && isExactInteger(item) && (language !== 'java' || inJavaRange(item, childType))) return item;
+            return normalizeValue(item, childType, `${location}[${index}]`, language, Boolean(list));
+        });
     }
-    if (['int', 'integer', 'long'].includes(normalized)) {
-        if (typeof value !== 'bigint' && !(typeof value === 'number' && Number.isSafeInteger(value))) {
+    if (isIntegerType(normalized)) {
+        if (!isExactInteger(value)) {
             throw new Error(`${location}: expected an exact integer for ${type}`);
         }
-        const integer = BigInt(value);
-        if (language === 'java') {
-            const [minimum, maximum] = normalized === 'long' ? [-9223372036854775808n, 9223372036854775807n] : [-2147483648n, 2147483647n];
-            if (integer < minimum || integer > maximum) throw new Error(`${location}: value is outside Java ${normalized === 'long' ? 'long' : 'int'} range`);
+        if (language === 'java' && !inJavaRange(value, normalized)) {
+            throw new Error(`${location}: value is outside Java ${normalized === 'long' ? 'long' : 'int'} range`);
         }
         return value;
     }

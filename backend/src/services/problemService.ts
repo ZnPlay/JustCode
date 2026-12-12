@@ -2,7 +2,7 @@ import { parseJson } from '../shared/json';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { isProblemId, isRecord, validateMetadata, validateTestcases } from './problemValidation';
-import { hasErrorCode, invalidInput, mapInBatches, MAX_DATA_BYTES, readTextFile, withStorageLock, writeJsonAtomic } from './storage';
+import { hasErrorCode, invalidInput, mapInBatches, MAX_DATA_BYTES, type ReadGroup, readTextFile, withStorageLock, writeJsonAtomic } from './storage';
 import { RequestError } from '../requestValidation';
 import { PracticeDatabase, IdentifiedSubmit } from './practiceDatabase';
 import { PROJECT_ROOT } from './practiceSchema';
@@ -67,26 +67,26 @@ export class ProblemService {
     }
 
     // Parse JSON here; callers must validate the resulting data shape.
-    private async readJsonFile<T>(filePath: string): Promise<T> {
+    private async readJsonFile(filePath: string, group?: ReadGroup): Promise<unknown> {
         await this.assertProblemDirectory(path.dirname(filePath));
-        const content = await readTextFile(filePath);
-        return parseJson(content) as T;
+        const content = await readTextFile(filePath, group);
+        return parseJson(content);
     }
 
     // Use the same validated metadata file for listing, display, and execution.
-    private async readProblemMetadata(problemDir: string): Promise<ProblemMetadata> {
-        return validateMetadata(await this.readJsonFile(path.join(problemDir, 'problem.json')), path.basename(problemDir));
+    private async readProblemMetadata(problemDir: string, group?: ReadGroup): Promise<ProblemMetadata> {
+        return validateMetadata(await this.readJsonFile(path.join(problemDir, 'problem.json'), group), path.basename(problemDir));
     }
 
-    // A non-empty visible testcase file is required for listing and Run.
-    private async readVisibleTestcases(problemDir: string): Promise<Testcase[]> {
-        return validateTestcases(await this.readJsonFile(path.join(problemDir, 'testcases_visible.json')), undefined, false);
+    // Read in parallel with metadata. Callers validate each set once with its parameter types.
+    private readVisibleTestcases(problemDir: string, group?: ReadGroup): Promise<unknown> {
+        return this.readJsonFile(path.join(problemDir, 'testcases_visible.json'), group);
     }
 
     // A missing hidden testcase file is allowed so newly imported problems can still run.
-    private async readHiddenTestcases(problemDir: string): Promise<Testcase[]> {
+    private async readHiddenTestcases(problemDir: string, group?: ReadGroup): Promise<unknown> {
         try {
-            return validateTestcases(await this.readJsonFile(path.join(problemDir, 'testcases_hidden.json')));
+            return await this.readJsonFile(path.join(problemDir, 'testcases_hidden.json'), group);
         } catch (error) {
             // Treat a missing file as an empty test set, but report corruption instead of reducing coverage.
             if (hasErrorCode(error, 'ENOENT')) return [];
@@ -119,7 +119,7 @@ export class ProblemService {
         }
 
         try {
-            return await readTextFile(fileRealPath);
+            return await readTextFile(fileRealPath, 'background');
         } catch (error) {
             throw invalidInput(error instanceof Error ? error.message : 'Cannot read project file');
         }
@@ -148,9 +148,9 @@ export class ProblemService {
             async (entry): Promise<ProblemMetadata | null> => {
                 try {
                     const problemDir = this.getProblemDir(entry.name);
-                    const metadata = await this.readProblemMetadata(problemDir);
+                    const metadata = await this.readProblemMetadata(problemDir, 'background');
                     // Exclude problems without valid visible tests so listed problems can be run.
-                    validateTestcases(await this.readVisibleTestcases(problemDir), metadata, false);
+                    validateTestcases(await this.readVisibleTestcases(problemDir, 'background'), metadata, false);
                     return metadata;
                 } catch {
                     // Skip a problem if its metadata, visible tests, or required storage paths are invalid.
@@ -173,7 +173,7 @@ export class ProblemService {
         const metadata = await this.readProblemMetadata(problemDir);
 
         // A missing template yields an empty editor buffer; other read failures are still errors.
-        const templateEntries = await Promise.all(metadata.supportedLanguages.map(async (lang) => {
+        const templates = metadata.supportedLanguages.map(async (lang) => {
             const ext = lang === 'java' ? 'java' : 'py';
             const templatePath = path.join(problemDir, `template.${ext}`);
             try {
@@ -182,11 +182,11 @@ export class ProblemService {
                 if (!hasErrorCode(error, 'ENOENT')) throw error;
                 return [lang, ''] as const;
             }
-        }));
-        const templates = Object.fromEntries(templateEntries);
+        });
 
         // The detail page does not need hidden tests, so avoid exposing them or reading their large files.
-        const [visibleTestcases, editorial] = await Promise.all([
+        const [templateEntries, visibleTestcases, editorial] = await Promise.all([
+            Promise.all(templates),
             this.readVisibleTestcases(problemDir),
             readTextFile(path.join(problemDir, 'editorial.md')).catch((error) => {
                 if (hasErrorCode(error, 'ENOENT')) return undefined;
@@ -196,7 +196,7 @@ export class ProblemService {
 
         return {
             metadata,
-            templates: templates as Record<'java' | 'python3', string>,
+            templates: Object.fromEntries(templateEntries) as Record<'java' | 'python3', string>,
             visibleTestcases: validateTestcases(visibleTestcases, metadata, false),
             editorial,
         };
@@ -251,7 +251,7 @@ export class ProblemService {
 
         const problemDir = this.getProblemDir(problemId);
         return withStorageLock(problemDir, async () => {
-            const metadata = await this.readProblemMetadata(problemDir);
+            const metadata = await this.readProblemMetadata(problemDir, 'background');
             // Content comes from pasted or uploaded text; project paths are read only after containment checks.
             const content = request.sourceType === 'content'
                 ? request.content
@@ -267,7 +267,7 @@ export class ProblemService {
             // Validate incoming data before writing. Append also validates the existing file;
             // replace skips that read so it can replace a corrupt hidden-test file.
             const existingTestcases = request.mode === 'append'
-                ? validateTestcases(await this.readHiddenTestcases(problemDir), metadata)
+                ? validateTestcases(await this.readHiddenTestcases(problemDir, 'background'), metadata)
                 : [];
             const nextTestcases = [...existingTestcases, ...incomingTestcases];
 
