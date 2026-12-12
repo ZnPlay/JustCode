@@ -3,15 +3,17 @@ import { getApiErrorMessage, problemsApi } from '../services/apiClient';
 import type { HiddenTestcaseImportMode, Problem } from '../types';
 import ModalDialog from './ModalDialog';
 
+// The parent chooses the target problem and controls when the dialog closes.
 interface HiddenTestcaseModalProps {
     problem: Problem;
     onClose: () => void;
 }
 
+// A local file and pasted JSON both use content mode.
 type SourceMode = 'content' | 'projectPath';
 
-// Collect pasted JSON, a browser-selected file, or a project-relative path.
-// The backend validates the request structure and storage path, not answer correctness.
+// Import hidden cases from pasted JSON, a local file or a path inside the project.
+// The server checks the format and path but trusts the supplied answers.
 const HiddenTestcaseModal: FC<HiddenTestcaseModalProps> = ({ problem, onClose }) => {
     const [mode, setMode] = useState<HiddenTestcaseImportMode>('append');
     const [sourceMode, setSourceMode] = useState<SourceMode>('content');
@@ -29,19 +31,23 @@ const HiddenTestcaseModal: FC<HiddenTestcaseModalProps> = ({ problem, onClose })
         return () => { mountedRef.current = false; };
     }, []);
     const busy = importing || reading;
+    // Wait for the file read or import to finish before allowing the dialog to close.
     const close = () => {
         if (!busyRef.current) onClose();
     };
 
-    // Enable import only when the active source has input, ignoring the inactive field.
+    // Enable import only if the selected source contains more than whitespace.
     const hasInput = sourceMode === 'content' ? content.trim().length > 0 : projectPath.trim().length > 0;
 
+    // Read a local file into the JSON field so users can edit it before importing.
     const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
+        // Clear the picker so selecting the same file again triggers another read.
         event.target.value = '';
         if (!file || busyRef.current) return;
-        // Reject oversized files before reading them into browser memory.
-        // The API's 10 MiB limit includes the JSON wrapper and escaping, so smaller files can still be rejected.
+        // The browser rejects files larger than 10 MiB before reading them.
+        // The API applies its own 10 MiB limit to the entire request body.
+        // Wrapping and escaping the text as JSON can push a smaller file over that limit.
         if (file.size > 10 * 1024 * 1024) {
             setError('The selected file exceeds the 10 MB limit.');
             return;
@@ -50,7 +56,6 @@ const HiddenTestcaseModal: FC<HiddenTestcaseModalProps> = ({ problem, onClose })
         setReading(true);
 
         try {
-            // Send a browser-selected file as text through the same API field used for pasted JSON.
             const text = await file.text();
             if (!mountedRef.current) return;
             setSourceMode('content');
@@ -66,6 +71,7 @@ const HiddenTestcaseModal: FC<HiddenTestcaseModalProps> = ({ problem, onClose })
         }
     };
 
+    // Block repeated clicks until the server confirms how many cases it imported or reports an error.
     const handleImport = async () => {
         if (!hasInput || busyRef.current) return;
         busyRef.current = true;
@@ -75,7 +81,7 @@ const HiddenTestcaseModal: FC<HiddenTestcaseModalProps> = ({ problem, onClose })
         setSuccess(null);
 
         try {
-            // Send only the selected source field; the backend validates content and path containment.
+            // Send only the selected source so an old value in the other field cannot affect the import.
             const result = await problemsApi.importHiddenTestcases(problem.metadata.id, {
                 mode,
                 sourceType: sourceMode,

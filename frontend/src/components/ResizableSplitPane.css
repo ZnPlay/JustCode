@@ -1,3 +1,4 @@
+/* Allow both nested panels to shrink below the width and height of their contents. */
 .resizable-split-pane {
     display: flex;
     width: 100%;
@@ -37,6 +38,7 @@
     min-height: 0;
 }
 
+/* Let the divider handle touch drags without scrolling the page. */
 .split-pane-divider {
     touch-action: none;
     background: transparent;
@@ -48,8 +50,8 @@
     transition: background-color 0.2s ease;
 }
 
-/* Keep the divider hit area at 8 px; the drag calculations subtract this size. */
-/* The inner line is 2 px so the handle remains easy to grab without looking wide. */
+/* Keep the draggable area at 8 px because the resize code subtracts it from the available space. */
+/* Draw a 2 px line inside that area so the divider looks narrow but stays easy to grab. */
 .split-pane-divider.vertical {
     width: 8px;
     cursor: col-resize;

@@ -24,17 +24,18 @@ interface LeetCodeGraphQLResponse {
     };
 }
 
+// The runner needs the method name, parameter order and return type to call a solution.
 interface LeetCodeMetaData {
     name: string;
     params: Array<{ name: string; type: string }>;
     return: { type: string };
 }
 
-// Extract signatures for display only; runner generation uses structured metaData.
+// Save the signature text from each template in the problem metadata when a match is found.
 const JAVA_SIGNATURE_REGEX = /public\s+\S+\s+\w+\s*\([^)]*\)/;
 const PYTHON_SIGNATURE_REGEX = /def\s+\w+\s*\(self[^)]*\)\s*->[^:]+/;
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
-// Normalize known LeetCode type aliases; unknown labels are handled separately.
+// Map alternate names for the same data type to the label used by the local runner.
 const LEETCODE_TYPE_MAP: Record<string, string> = {
     integer: 'int',
     int: 'int',
@@ -68,10 +69,11 @@ const LEETCODE_TYPE_MAP: Record<string, string> = {
     'list<boolean>': 'list<boolean>',
 };
 
+// Turn a public LeetCode problem into the files and examples JustCode needs for local practice.
 export class LeetCodeService {
     private readonly GRAPHQL_URL = 'https://leetcode.com/graphql';
 
-    // Accept problem URLs on the allowed LeetCode hosts and normalize the slug to lowercase.
+    // Extract the problem name from a LeetCode URL and use its lowercase form as the local ID.
     // Reject credentials and non-default ports before making a request.
     private extractSlug(url: string): string {
         try {
@@ -86,7 +88,7 @@ export class LeetCodeService {
         }
     }
 
-    // Fetch public metadata, templates, and example inputs; hidden judge tests are not requested.
+    // Request the public problem details, starter code and example inputs from LeetCode.
     private async fetchProblemData(titleSlug: string): Promise<LeetCodeGraphQLResponse> {
         const query = `
             query questionData($titleSlug: String!) {
@@ -129,7 +131,7 @@ export class LeetCodeService {
             throw new Error(`LeetCode API returned ${response.status}: ${response.statusText}`);
         }
 
-        // Limit bytes read from the decoded response stream; Content-Length alone cannot bound it.
+        // Count bytes as they arrive because the decoded response can be larger than the Content-Length header.
         if (!response.body) throw new Error('LeetCode API returned an empty response');
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
@@ -150,6 +152,7 @@ export class LeetCodeService {
         if (!isRecord(data) || !isRecord(data.data) || !isRecord(data.data.question)) {
             throw new Error(`Problem "${titleSlug}" not found on LeetCode`);
         }
+        // Check the fields needed for import before using data returned by the remote service.
         const question = data.data.question;
         if (typeof question.content !== 'string' || !question.content.trim() ||
             typeof question.metaData !== 'string' || typeof question.title !== 'string' ||
@@ -164,15 +167,15 @@ export class LeetCodeService {
         return data as unknown as LeetCodeGraphQLResponse;
     }
 
-    // Normalize known aliases and preserve unknown type labels.
-    // Importing a label does not guarantee that an executor supports its structure.
+    // Keep unfamiliar type names so an import does not silently change the method signature.
+    // The runner may still reject a type it cannot convert.
     private mapLeetCodeType(lcType: string): string {
         const t = lcType.trim();
         return LEETCODE_TYPE_MAP[t] ?? t;
     }
 
-    // Match each newline-separated input list to metadata parameters in order.
-    // Pair it with the corresponding HTML example output, rejecting count mismatches.
+    // Read one argument per nonempty line in the order the method expects.
+    // Pair each input with the output at the same position on the problem page.
     private parseTestcases(
         exampleTestcaseList: string[],
         params: Array<{ name: string; type: string }>,
@@ -294,7 +297,7 @@ export class LeetCodeService {
             throw new Error('No supported languages (Java/Python3) found for this problem');
         }
 
-        // Import public example tests only; additional hidden tests must be supplied locally.
+        // Use public examples as visible tests and leave hidden tests for the user to add locally.
         const testcases = this.parseTestcases(
             question.exampleTestcaseList,
             params,

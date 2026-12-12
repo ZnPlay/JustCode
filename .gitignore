@@ -5,13 +5,14 @@ dist
 node_modules
 temp
 
+# Track the two bundled problems and keep locally imported problems private.
 problems/**
 !problems/sort-array/
 !problems/sort-array/**
 !problems/add-two-integers/
 !problems/add-two-integers/**
 
-# Practice history, drafts, database backups, and old per-problem records.
+# Keep practice history, drafts and database backups on this machine.
 /data/
 *.sqlite
 *.sqlite-*

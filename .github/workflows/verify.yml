@@ -6,6 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
+  # Run the storage tests on all three systems to catch differences in native SQLite support.
   sqlite:
     name: SQLite storage (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -21,11 +22,12 @@ jobs:
       - name: Install locked dependencies
         if: runner.os != 'Windows'
         run: npm ci
-      # npm 10 synthesizes a node-gyp build even when the package ships a Windows binding.
+      # Use npm 11 because npm 10 can try to rebuild SQLite even when a Windows binary is included.
       - name: Install locked dependencies on Windows
         if: runner.os == 'Windows'
         run: npx --yes npm@11.20.0 ci
       - run: node --import tsx --test tests/practice.test.ts
+  # Run the full suite on Linux with Java and Python installed directly on the runner.
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15

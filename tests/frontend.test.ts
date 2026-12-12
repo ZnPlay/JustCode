@@ -10,12 +10,15 @@ import type { Problem, ProblemProgress } from '../frontend/src/types/index';
 import { createProgressPersistence } from '../frontend/src/services/progressPersistence';
 import remarkCodeGroup from '../frontend/src/plugins/remarkCodeGroup';
 
+// Load the same router package as the component so both share the same navigation context.
 const { MemoryRouter } = createRequire(require.resolve('../frontend/package.json'))('react-router-dom');
 
+// Use the Java draft text to tell different saves of the same problem apart.
 const progress = (code: string): ProblemProgress => ({
     code: { java: code }, selectedLanguage: 'java', status: 'attempted', lastUpdated: '',
 });
 
+// Let the test decide exactly when a pending save succeeds or fails.
 function deferred() {
     let resolve!: () => void;
     let reject!: (error: Error) => void;
@@ -33,6 +36,7 @@ test('progress saves are ordered per problem while independent problems can save
     const oldSave = store.save('one', progress('old'));
     const latestSave = store.save('one', progress('latest'));
     const otherSave = store.save('two', progress('other'));
+    // Let queued work start while the first problem still has a pending save.
     await setImmediate();
     assert.deepEqual(calls, ['one:old', 'two:other']);
     first.resolve();
@@ -51,6 +55,7 @@ test('reopening a problem waits for an in-flight save before loading progress', 
     });
     const snapshot = progress('latest');
     const save = store.save('one', snapshot);
+    // Start the read before the new draft reaches storage to catch stale reads.
     const read = store.read('one', async () => { reads += 1; return saved; });
     await setImmediate();
     assert.equal(reads, 0);
@@ -73,6 +78,7 @@ test('failed saves retain the latest draft and do not poison later retries', asy
     assert.equal(await store.read('one', async () => { throw new Error('must not discard draft'); }), snapshot);
     assert.equal((await store.readStatuses(async () => ({ one: 'none' }))).one, 'attempted');
     assert.equal((await store.readStatuses(async () => ({ one: 'solved' }))).one, 'solved');
+    // A successful submission can update the solve history even while the draft is offline.
     const record = { id: 'accepted', language: 'java' as const, solvedAt: '2024-03-01T00:00:00Z', passedTestcases: 1, totalTestcases: 1 };
     const recovered = await store.read('one', async () => ({ ...progress('older code'), status: 'solved', solveRecords: [record] }));
     assert.deepEqual(recovered, { ...snapshot, status: 'solved', solveRecords: [record] });
@@ -90,6 +96,7 @@ test('completion of an older save does not clear a newer failed draft', async ()
     });
     const old = store.save('one', progress('old'));
     const latest = progress('new');
+    // Queue the newer draft before the first save can clear its own copy.
     const failed = assert.rejects(store.save('one', latest), /latest failed/);
     first.resolve();
     await old;
@@ -100,6 +107,7 @@ test('completion of an older save does not clear a newer failed draft', async ()
 test('Markdown code grouping preserves standalone node metadata and untouched parent arrays', () => {
     const code: Code = { type: 'code', lang: 'java', meta: 'title=Example', value: 'first', data: { marker: 'keep' } };
     const tree: Root = { type: 'root', children: [code] };
+    // Compare object references to catch unnecessary rewrites of a standalone block.
     const children = tree.children;
     remarkCodeGroup()(tree);
     assert.equal(tree.children, children);
@@ -109,6 +117,7 @@ test('Markdown code grouping preserves standalone node metadata and untouched pa
 });
 
 test('Markdown grouping respects repeated languages and nested code blocks', () => {
+    // The second Python block starts a separate example because the first group already has a Python tab.
     const standalone: Code = { type: 'code', lang: 'python', value: 'second', meta: 'preserve' };
     const tree: Root = {
         type: 'root',
@@ -148,6 +157,7 @@ test('problem deletion waits for pending saves and clears only successfully dele
     await removal;
     assert.equal(removed, true);
     assert.equal(store.hasUnsavedDrafts(), false);
+    // A failed deletion must leave the local draft available for another save.
     await assert.rejects(store.save('one', progress('keep')), /offline/);
     await assert.rejects(store.remove('one', async () => { throw new Error('cannot delete'); }), /cannot delete/);
     assert.equal(store.hasUnsavedDrafts('one'), true);
@@ -165,6 +175,7 @@ test('problem example data preserves HTML-like text and Markdown punctuation lit
         templates: { java: '', python3: '' },
         visibleTestcases: [],
     };
+    // Check the rendered HTML for escaped tags and literal punctuation in the example data.
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(ProblemDescription, {
         problem, solveRecords: [], attemptStartedAt: 0,
     })));

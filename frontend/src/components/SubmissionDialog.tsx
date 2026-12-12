@@ -5,10 +5,13 @@ import ModalDialog from './ModalDialog';
 import ResultPanel, { STATUS_LABELS } from './ResultPanel';
 import { CopyButton } from './CopyButton';
 
+// Show the verdict when available and the submission state otherwise.
 export const submissionLabel = (item: SubmissionSummary) => item.verdict ? STATUS_LABELS[item.verdict] :
     ({ running: 'Running', interrupted: 'Interrupted', error: 'Error', completed: 'Completed' })[item.state];
+// Use a dash to distinguish missing timing data from a measured zero.
 const duration = (ms: number | null) => ms === null ? '—' : Math.round(ms).toLocaleString() + ' ms';
 
+// Show the saved code, result and timings for a single submission.
 export default function SubmissionDialog({ id, onClose }: { id: string; onClose: () => void }) {
     const [detail, setDetail] = useState<SubmissionDetail | null>(null);
     const [error, setError] = useState('');
@@ -17,6 +20,7 @@ export default function SubmissionDialog({ id, onClose }: { id: string; onClose:
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
         setError('');
+        // Check again while judging continues and stop when the dialog closes.
         const load = async () => {
             try {
                 const item = await problemsApi.submission(id, controller.signal);

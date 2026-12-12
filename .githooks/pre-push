@@ -1,23 +1,28 @@
 #!/usr/bin/env node
-// Enable this check in a clone with: git config --local core.hooksPath .githooks
+// Run `git config --local core.hooksPath .githooks` in this clone to enable the check.
 const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 
+// Git uses an all-zero ID for the missing side of a new or deleted branch or tag.
 const zero = /^0+$/;
+// Keep local practice records, screenshots and temporary files out of published commits.
 const privateDirectory = /^(?:data|screenshots|JustCode-Portfolio|output\/playwright|\.playwright-cli)\/|(?:^|\/)temp\//i;
 const database = /(?:^|\/)[^/]*\.sqlite(?:-[^/]*)?$/i;
 const legacyProgress = /^problems\/(?:[^/]+\/)*progress\.json$/i;
 
+// Read the original Git objects and stop the push if any check fails.
 function git(args, input) {
     const result = spawnSync('git', ['--no-replace-objects', ...args], { input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     if (result.status !== 0) throw new Error('git ' + args[0] + ' could not verify the files in this push.');
     return result.stdout;
 }
 
+// Ignore blank lines so an empty list of updates produces no work.
 function lines(text) {
     return text.trim().split('\n').filter(Boolean);
 }
 
+// Check the commits this push would publish, skipping branches and tags being deleted.
 function checkPush() {
     const updates = lines(readFileSync(0, 'utf8')).map(line => line.split(' '));
     const outgoing = updates.filter(([, local]) => !zero.test(local));
@@ -26,7 +31,7 @@ function checkPush() {
     const tips = new Set(outgoing.map(([, local]) => git(['rev-parse', '--verify', local + '^{commit}']).trim()));
     const remoteIds = new Set(updates.map(([, , , old]) => old).filter(id => !zero.test(id)));
     if (outgoing.some(([, , , old]) => zero.test(old))) {
-        // New branches and tags have no old tip. Use the actual destination, including on first push.
+        // A new branch or tag has no previous commit, so ask the destination which commits it already has.
         for (const ref of lines(git(['ls-remote', '--refs', '--', process.argv[3]]))) {
             remoteIds.add(ref.split('\t')[0]);
         }
@@ -34,6 +39,7 @@ function checkPush() {
 
     const revisions = [...tips];
     if (remoteIds.size) {
+        // Only exclude remote commits that Git can also find in this local clone.
         const names = [...remoteIds].map(id => id + '^{commit}').join('\n') + '\n';
         for (const object of lines(git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], names))) {
             const [id, type] = object.split(' ');
@@ -41,10 +47,11 @@ function checkPush() {
         }
     }
 
-    // Check every new snapshot, including merge commits and files removed again before the tip.
-    // Also check every published tip, even if the destination already has that commit.
+    // Check each new commit because a later deletion still leaves the file in history.
+    // Check each branch or tag's final commit even when the remote already has it.
     const commits = new Set([...tips, ...lines(git(['rev-list', '--stdin'], revisions.join('\n') + '\n'))]);
     for (const commit of commits) {
+        // Split paths at null bytes so spaces and line breaks in file names stay intact.
         const paths = git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', commit]).split('\0');
         const record = paths.find(path => privateDirectory.test(path) || database.test(path) || legacyProgress.test(path));
         if (record) throw new Error('Local practice file ' + JSON.stringify(record) + ' in commit ' + commit.slice(0, 12) + '.');

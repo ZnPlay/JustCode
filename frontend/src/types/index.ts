@@ -1,12 +1,14 @@
-// These API types are maintained manually; keep them in sync with backend/src/types.ts.
+// Keep these handwritten API types in sync with backend/src/types.ts.
 export type Language = 'java' | 'python3';
 
+// Each parameter links an input key to the type the solution expects.
 export interface ParamInfo {
     name: string;
-    // Metadata type label interpreted by the backend runner.
+    // The runner uses this label to interpret the input value.
     type: string;
 }
 
+// The list and editor share the problem details and supported languages.
 export interface ProblemMetadata {
     id: string;
     title: string;
@@ -26,11 +28,13 @@ export interface ProblemMetadata {
     returnType?: string;
 }
 
+// Each case pairs named inputs with the expected return value.
 export interface Testcase {
     input: Record<string, unknown>;
     output: unknown;
 }
 
+// The browser receives the starter code and visible cases while hidden cases stay on the server.
 export interface Problem {
     metadata: ProblemMetadata;
     templates: Record<Language, string>;
@@ -38,6 +42,7 @@ export interface Problem {
     editorial?: string;
 }
 
+// Hidden failures include only the case number, status and timing.
 export interface TestcaseResult {
     index: number;
     status: 'Passed' | 'Failed' | 'Error' | 'Timeout';
@@ -48,6 +53,7 @@ export interface TestcaseResult {
     executionTime?: number;
 }
 
+// Monaco counts source lines and columns starting at one.
 export interface CompilationError {
     file: string;
     line: number;
@@ -56,23 +62,26 @@ export interface CompilationError {
     severity: 'error' | 'warning';
 }
 
+// Run and Submit share this result format, including errors that occur before any test runs.
 export interface ExecutionResult {
     status: 'AC' | 'WA' | 'CE' | 'RE' | 'TLE';
     message?: string;
     testcaseResults: TestcaseResult[];
     totalTestcases: number;
     passedTestcases: number;
-    // Structured source locations for Monaco diagnostics.
+    // Monaco uses these locations to highlight compilation errors in the editor.
     compilationErrors?: CompilationError[];
-    // Visible testcase stdout grouped under [Testcase n] headers and capped by the backend.
-    // Hidden debug output is omitted.
+    // The backend limits debug text from standard output and groups it by visible case under [Testcase n].
+    // It omits output from hidden cases.
     debugOutput?: string;
 }
 
+// An import can keep the existing hidden cases or replace them.
 export type HiddenTestcaseImportMode = 'append' | 'replace';
-// Use pasted or uploaded JSON text, or a project-relative path validated by the backend.
+// The backend accepts JSON text or a file path relative to the project.
 export type HiddenTestcaseSourceType = 'content' | 'projectPath';
 
+// Send the field selected by sourceType along with the requested import mode.
 export interface HiddenTestcaseImportRequest {
     sourceType: HiddenTestcaseSourceType;
     content?: string;
@@ -80,37 +89,40 @@ export interface HiddenTestcaseImportRequest {
     mode: HiddenTestcaseImportMode;
 }
 
+// The response distinguishes the newly imported cases from the total after the import.
 export interface HiddenTestcaseImportResponse {
     success: true;
     added: number;
-    // Number of hidden testcases after the append or replace operation.
+    // This count includes any earlier cases kept in append mode.
     totalHidden: number;
     mode: HiddenTestcaseImportMode;
 }
 
+// Editing counts as an attempt, and an accepted submission marks the problem as solved.
 export type ProblemStatus = 'none' | 'attempted' | 'solved';
 
-// Timing and result summary of an accepted submission; source code is not stored in the record.
+// This summary records an accepted submission's timings and results without its source code.
 export interface SolveRecord {
     id: string;
-    // UTC completion time of the accepted submission.
+    // This timestamp records when the submission was accepted in UTC.
     solvedAt: string;
-    // Wall-clock attempt time, including idle time and the accepted submission request.
+    // The attempt includes idle time and the wait for the accepted submission.
     durationMs?: number;
-    // Browser request duration, including compilation, tests, and HTTP overhead.
-    // Optional for compatibility with older progress files.
+    // The browser measures the entire request, including compilation, tests and network delays.
+    // Older progress files may lack this measurement.
     submitDurationMs?: number;
     language: Language;
     passedTestcases: number;
     totalTestcases: number;
 }
 
+// Reopening a problem restores the selected language, draft code and any solve history.
 export interface ProblemProgress {
     status: ProblemStatus;
     // Keep a draft for each language so switching languages preserves the other draft.
     code: Record<string, string>;
     selectedLanguage: Language;
     solveRecords?: SolveRecord[];
-    // ISO timestamp assigned by the backend when validating a save request.
+    // The backend assigns this ISO timestamp when it validates a save request.
     lastUpdated: string;
 }

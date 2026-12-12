@@ -1,25 +1,26 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import './ResizableSplitPane.css';
 
+// Use left and right for side-by-side panes or top and bottom for stacked panes.
 interface ResizableSplitPaneProps {
     left?: React.ReactNode;
     right?: React.ReactNode;
     top?: React.ReactNode;
     bottom?: React.ReactNode;
-    // Initial left-pane size as a percentage of the available pane space.
+    // Set the initial left width as a percentage of the space shared by both panes.
     defaultLeftWidth?: number;
-    // Initial top-pane size as a percentage of the available pane space.
+    // Set the initial top height as a percentage of the space shared by both panes.
     defaultTopHeight?: number;
     direction?: 'horizontal' | 'vertical';
     minSizePercent?: number;
     maxSizePercent?: number;
-    // Minimum left width or top height in pixels, when both pane minimums fit.
+    // Reserve this many pixels for the left or top pane when both minimums fit.
     minPrimarySizePx?: number;
-    // Minimum right width or bottom height in pixels, when both pane minimums fit.
+    // Reserve this many pixels for the right or bottom pane when both minimums fit.
     minSecondarySizePx?: number;
 }
 
-// Resize the leading pane using percentage bounds and optional pixel minimums.
+// Resize the left or top pane while keeping enough room for the other pane.
 const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
     left,
     right,
@@ -33,26 +34,28 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
     minPrimarySizePx,
     minSecondarySizePx,
 }) => {
-    // Store a percentage so the split follows container resizing.
+    // Store a percentage so the split adjusts when its container changes size.
     const [size, setSize] = useState(direction === 'horizontal' ? defaultLeftWidth : defaultTopHeight);
     const [isDragging, setIsDragging] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
-    // Pointer events may arrive faster than rendering; retain only the newest position per frame.
+    // Keep only the latest pointer position because several moves can arrive between frames.
     const pendingPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
     const dragFrameRef = useRef<number | null>(null);
     const activePointerRef = useRef<number | null>(null);
 
+    // Keep each pane's share between zero and the full available space.
     const clampPercent = useCallback((value: number): number => {
         return Math.min(100, Math.max(0, value));
     }, []);
 
+    // Combine percentage limits and minimum pixel sizes using the available width or height.
     const clampSizeByConstraints = useCallback((rawSize: number, measuredSize?: number): number => {
         const container = containerRef.current;
         if (!container) return clampPercent(rawSize);
 
         const rect = measuredSize === undefined ? container.getBoundingClientRect() : null;
-        // Convert pixel minimums using the space left after the divider's 8 px hit area.
-        // Keep this subtraction in sync with ResizableSplitPane.css and the drag calculation.
+        // Subtract the 8 px divider before converting minimum sizes to percentages.
+        // Keep the divider size in sync with the CSS and the drag calculation.
         const containerSize = measuredSize ?? ((direction === 'horizontal' ? rect!.width : rect!.height) - 8);
         if (containerSize <= 0) return clampPercent(rawSize);
 
@@ -70,8 +73,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
             maxBound = Math.min(maxBound, 100 - clampPercent((minSecondarySizePx / containerSize) * 100));
         }
 
-        // A narrow viewport cannot satisfy both pixel minima; keep both panes
-        // visible instead of collapsing one to zero.
+        // If the limits conflict, use their midpoint to keep both panes visible.
         if (minBound > maxBound) {
             return clampPercent((minBound + maxBound) / 2);
         }
@@ -86,6 +88,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
         minSecondarySizePx,
     ]);
 
+    // Let only one pointer control the divider during a drag.
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.button !== 0 || activePointerRef.current !== null) return;
         activePointerRef.current = event.pointerId;
@@ -95,6 +98,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
         setIsDragging(true);
     };
 
+    // Use the arrow keys along the resize direction to move the divider by two percentage points.
     const handleDividerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
         const decrease = direction === 'horizontal' ? 'ArrowLeft' : 'ArrowUp';
         const increase = direction === 'horizontal' ? 'ArrowRight' : 'ArrowDown';
@@ -107,12 +111,13 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
         if (!isDragging) return;
         const previousCursor = document.body.style.cursor;
         const previousUserSelect = document.body.style.userSelect;
+        // Measure from the container's top or left edge to convert the pointer position to a percentage.
         const updateSizeFromPointer = (pointer: { clientX: number; clientY: number }) => {
             const container = containerRef.current;
             if (!container) return;
 
             const containerRect = container.getBoundingClientRect();
-            // Reserve the same 8 px divider hit area used by clampSizeByConstraints and CSS.
+            // Exclude the same 8 px reserved for the divider in CSS.
             const containerSize = (direction === 'horizontal' ? containerRect.width : containerRect.height) - 8;
             if (containerSize <= 0) return;
             let newSize: number;
@@ -127,6 +132,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
             setSize((prev) => (Object.is(prev, nextSize) ? prev : nextSize));
         };
 
+        // Cancel any scheduled update before applying the last move or removing the divider.
         const cancelPendingFrame = () => {
             if (dragFrameRef.current !== null) {
                 window.cancelAnimationFrame(dragFrameRef.current);
@@ -144,13 +150,14 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
             }
         };
 
+        // Ignore movements from other fingers while the original pointer controls the drag.
         const handlePointerMove = (e: PointerEvent) => {
             if (e.pointerId !== activePointerRef.current) return;
 
             pendingPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
             if (dragFrameRef.current !== null) return;
 
-            // Limit drag layout measurements and size updates to one animation frame.
+            // Measure and resize once per animation frame while dragging.
             dragFrameRef.current = window.requestAnimationFrame(() => {
                 dragFrameRef.current = null;
                 const pointer = pendingPointerRef.current;
@@ -161,6 +168,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
             });
         };
 
+        // Apply the final position even if the drag ends before the next frame.
         const handlePointerUp = (event: PointerEvent | Event) => {
             if ('pointerId' in event && event.pointerId !== activePointerRef.current) return;
             flushPendingPointer();
@@ -169,7 +177,7 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
 
         document.addEventListener('pointermove', handlePointerMove);
         document.addEventListener('pointerup', handlePointerUp);
-        // End the drag on cancellation or window blur if pointerup never arrives.
+        // End the drag if the pointer is canceled or the window loses focus.
         document.addEventListener('pointercancel', handlePointerUp);
         window.addEventListener('blur', handlePointerUp);
         document.body.style.cursor = direction === 'horizontal' ? 'col-resize' : 'row-resize';
@@ -188,9 +196,8 @@ const ResizableSplitPane: React.FC<ResizableSplitPaneProps> = ({
         };
     }, [isDragging, direction, clampSizeByConstraints]);
 
-    // Reapply size constraints after container or prop changes.
-    // If both minimums cannot fit, keep both panes visible using the fallback above.
     useEffect(() => {
+        // Check the limits again whenever the container size or pane settings change.
         const syncSize = () => setSize((prev) => clampSizeByConstraints(prev));
         syncSize();
         const observer = new ResizeObserver(syncSize);

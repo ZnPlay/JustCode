@@ -1,12 +1,14 @@
 import { type FC } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
+// Preserve the spaces in this text logo and let screen readers use the link label.
 const wordmark = ` ### #  #  ### #####  ###  ##  ###  ####
    # #  # #      #   #    #  # #  # #
    # #  #  ##    #   #    #  # #  # ###
 #  # #  #    #   #   #    #  # #  # #
  ##   ##  ###    #    ###  ##  ###  #### __`;
 
+// Keep Problems highlighted on both the list and the individual problem pages.
 const Navbar: FC = () => {
     const location = useLocation();
 

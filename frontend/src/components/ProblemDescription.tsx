@@ -8,6 +8,7 @@ import remarkCodeGroup from '../plugins/remarkCodeGroup';
 import { Problem, SolveRecord } from '../types';
 import SolveStatsPanel from './SolveStatsPanel';
 
+// Keep the current attempt's start time separate from the history of accepted solutions.
 interface ProblemDescriptionProps {
     problem: Problem;
     solveRecords: SolveRecord[];
@@ -27,11 +28,11 @@ const LANG_LABELS: Record<string, string> = {
 };
 
 const DESCRIPTION_REMARK_PLUGINS = [remarkGfm];
-// Group adjacent language-specific editorial code blocks into tabs.
+// Group code samples by language only in the editorial.
 const EDITORIAL_REMARK_PLUGINS = [remarkGfm, remarkCodeGroup];
 
+// Collect text from nested Markdown elements so copying a code block preserves its contents.
 const extractText = (node: React.ReactNode): string => {
-    // ReactMarkdown may nest elements inside pre; flatten them to recover copyable text.
     if (node === null || node === undefined || typeof node === 'boolean') return '';
     if (typeof node === 'string' || typeof node === 'number') return String(node);
     if (Array.isArray(node)) return node.map(extractText).join('');
@@ -41,8 +42,9 @@ const extractText = (node: React.ReactNode): string => {
     return '';
 };
 
+// Show and copy only the example for the active language.
 function CodeGroupBlock({ languages }: { languages: string }) {
-    // remarkCodeGroup passes grouped language labels and source text as serialized JSON.
+    // The Markdown plugin supplies language labels and code together as JSON.
     const items = useMemo(
         () => JSON.parse(languages) as { lang: string; value: string }[],
         [languages]
@@ -76,13 +78,16 @@ function CodeGroupBlock({ languages }: { languages: string }) {
     );
 }
 
+// Add a Copy button to both standalone code blocks and groups of language tabs.
 const markdownComponents: Components & {
     'code-group': React.FC<ExtraProps & { languages?: string }>;
 } = {
     'code-group': ({ languages, node }) => {
+        // Read the plugin data from the component props or the original Markdown node.
         const serialized = languages ?? node?.properties?.languages;
         return typeof serialized === 'string' ? <CodeGroupBlock languages={serialized} /> : null;
     },
+    // Keep individual samples copyable even if they have no language label.
     pre: ({ node: _node, children, ...props }) => (
         <div className="code-block-wrapper">
             <CopyButton getText={() => extractText(children)} />
@@ -91,8 +96,8 @@ const markdownComponents: Components & {
     ),
 };
 
+// Wrap example values in code blocks so Markdown leaves punctuation intact.
 const formatExampleBlock = (problem: Problem): string => {
-    // Keep example values in text fences so Markdown punctuation is displayed literally.
     return problem.metadata.examples.map((example, index) => {
         const explanation = example.explanation ? `\nExplanation:\n${example.explanation}\n` : '';
         return [
@@ -110,8 +115,8 @@ const formatExampleBlock = (problem: Problem): string => {
     }).join('\n\n');
 };
 
+// Use the first visible case to show the expected input names and output format.
 const buildHiddenTestcaseSample = (problem: Problem) => {
-    // Use a validated visible testcase as the sample so its input keys match the runner parameters.
     const firstVisibleTestcase = problem.visibleTestcases[0];
     if (firstVisibleTestcase) {
         return [
@@ -122,6 +127,7 @@ const buildHiddenTestcaseSample = (problem: Problem) => {
         ];
     }
 
+    // If no example is available, build placeholders from the problem's parameter types.
     const input = Object.fromEntries(
         (problem.metadata.params ?? []).map((param) => [param.name, `value matching ${param.type}`])
     );
@@ -133,7 +139,7 @@ const buildHiddenTestcaseSample = (problem: Problem) => {
     ];
 };
 
-// Keep this downloaded test-generation brief consistent with the backend's JSON request shape.
+// Include the problem details and a JSON sample that explains how to format hidden cases.
 const buildDescriptionDownload = (problem: Problem): string => {
     const params = problem.metadata.params && problem.metadata.params.length > 0
         ? problem.metadata.params.map((param) => `- \`${param.name}\`: \`${param.type}\``).join('\n')
@@ -176,6 +182,7 @@ const buildDescriptionDownload = (problem: Problem): string => {
     ].join('\n');
 };
 
+// Download the Markdown directly from the browser without sending it to the server.
 const downloadTextFile = (filename: string, content: string) => {
     const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -189,11 +196,12 @@ const downloadTextFile = (filename: string, content: string) => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
+// Keep the problem title, actions and solve history visible above both content tabs.
 const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, solveRecords, attemptStartedAt }) => {
     const [activeTab, setActiveTab] = useState<'description' | 'editorial'>('description');
 
+    // Use the problem ID to name the download and replace unsupported characters with hyphens.
     const handleDownloadDescription = () => {
-        // Remove characters that should not become part of the downloaded filename.
         const safeId = problem.metadata.id.replace(/[^a-z0-9-_]+/gi, '-');
         downloadTextFile(`${safeId}-description.md`, buildDescriptionDownload(problem));
     };
@@ -268,7 +276,7 @@ const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, solveR
                         {problem.metadata.examples.map((example, index) => (
                             <div key={index} className="example-container">
                                 <p><strong>Example {index + 1}:</strong></p>
-                                {/* Inputs and outputs are literal data, not Markdown. */}
+                                {/* Render input and output as plain text so Markdown cannot change the example. */}
                                 <div className="example-io">
                                     <div className="example-section">
                                         <strong>Input:</strong>
@@ -320,5 +328,5 @@ const ProblemDescription: React.FC<ProblemDescriptionProps> = ({ problem, solveR
     );
 };
 
-// Editing a draft leaves the problem and its solve history unchanged.
+// Skip rendering the description again when only the editor text changes.
 export default React.memo(ProblemDescription);

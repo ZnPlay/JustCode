@@ -2,6 +2,7 @@ import { stringifyJson } from '../../../backend/src/shared/json';
 import { useMemo, type FC } from 'react';
 import { ExecutionResult } from '../types';
 
+// The execution flag distinguishes a pending request from an empty console.
 interface ResultPanelProps {
     executing: boolean;
     result: ExecutionResult | null;
@@ -9,8 +10,8 @@ interface ResultPanelProps {
 
 const DEBUG_SECTION_SPLIT_REGEX = /\n\n(?=\[Testcase \d+\])/;
 const DEBUG_SECTION_HEADER_REGEX = /^\[Testcase (\d+)\]/;
-// Keep labels exhaustive for the frontend ExecutionResult status union.
-// Update the separate backend and frontend contracts together.
+// Give every verdict a label that both the console and submission history can display.
+// Keep these status codes in sync with the backend.
 export const STATUS_LABELS: Record<ExecutionResult['status'], string> = {
     AC: 'Accepted',
     WA: 'Wrong Answer',
@@ -19,8 +20,8 @@ export const STATUS_LABELS: Record<ExecutionResult['status'], string> = {
     TLE: 'Time Limit Exceeded',
 };
 
+// Show each named parameter on its own line so readers can compare inputs.
 const formatInputValue = (value: unknown): string => {
-    // Show named input parameters on separate lines so testcase differences are easy to scan.
     if (typeof value === 'object' && value !== null) {
         return Object.entries(value as Record<string, unknown>)
             .map(([key, entryValue]) => `${key} = ${stringifyJson(entryValue)}`)
@@ -29,11 +30,13 @@ const formatInputValue = (value: unknown): string => {
     return stringifyJson(value) ?? String(value);
 };
 
+// Use the shared JSON writer so large integers keep every digit.
 const formatJsonValue = (value: unknown): string => stringifyJson(value) ?? String(value);
 
+// Show the overall verdict alongside any compiler errors and individual test results.
 const ResultPanel: FC<ResultPanelProps> = ({ executing, result }) => {
     const filteredDebugOutput = useMemo(() => {
-        // Hide debug output for accepted results; it is shown only for failing visible cases.
+        // Show debug output only for visible cases that failed, timed out or raised an error.
         if (!result || result.status === 'AC' || !result.debugOutput || !result.testcaseResults) {
             return null;
         }
@@ -47,7 +50,7 @@ const ResultPanel: FC<ResultPanelProps> = ({ executing, result }) => {
 
         if (failingIndices.size === 0) return null;
 
-        // Match the backend's blank-line-delimited [Testcase n] headers when filtering debug text.
+        // Split at blank lines before [Testcase n] so each log stays with its case number.
         const filteredDebug = result.debugOutput
             .split(DEBUG_SECTION_SPLIT_REGEX)
             .filter(section => {
@@ -61,7 +64,7 @@ const ResultPanel: FC<ResultPanelProps> = ({ executing, result }) => {
         return filteredDebug.trim() ? filteredDebug : null;
     }, [result]);
     const formattedTestcaseResults = useMemo(() => {
-        // Cache formatted values per result so repeated renders do not stringify large arrays again.
+        // Reuse formatted values while the panel stays mounted and the result object stays the same.
         return result?.testcaseResults.map((testResult) => ({
             testResult,
             input: testResult.input !== undefined ? formatInputValue(testResult.input) : undefined,

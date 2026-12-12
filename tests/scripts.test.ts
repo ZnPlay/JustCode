@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 test('uninstall preserves sources and lockfiles and refuses symlinked workspaces', async () => {
     const root = await mkdtemp(join(tmpdir(), 'justcode-uninstall-'));
     try {
+        // Run the copied uninstaller in a temporary project with a separate directory for testing links.
         const project = join(root, 'project');
         const external = join(root, 'external');
         await mkdir(project);
@@ -19,12 +20,14 @@ test('uninstall preserves sources and lockfiles and refuses symlinked workspaces
         await mkdir(join(project, 'data', 'backups'), { recursive: true });
         await writeFile(join(project, 'data', 'justcode.sqlite'), 'practice');
         await writeFile(join(project, 'data', 'backups', 'saved.sqlite'), 'backup');
+        // A link in place of the frontend directory could send cleanup outside the project.
         await symlink(external, join(project, 'frontend'));
         await mkdir(join(external, 'dist'));
         await writeFile(join(external, 'dist', 'keep.txt'), 'keep');
         const result = spawnSync('bash', ['uninstall.sh', '--yes'], { cwd: project, encoding: 'utf8' });
         assert.notEqual(result.status, 0);
         assert.equal(await readFile(join(external, 'dist', 'keep.txt'), 'utf8'), 'keep');
+        // Repeat with a real directory to check which files survive a successful uninstall.
         await rm(join(project, 'frontend'));
         await mkdir(join(project, 'frontend'));
         await writeFile(join(project, 'frontend', 'source.ts'), 'keep');
@@ -52,6 +55,7 @@ test('all npm cleanup modes reject either symlinked workspace before removing fi
                 await copyFile(new URL('../scripts/clean.cjs', import.meta.url), join(project, 'scripts/clean.cjs'));
                 await writeFile(join(project, 'package.json'), '{}');
                 await mkdir(join(project, workspace === 'frontend' ? 'backend' : 'frontend'));
+                // Files on both sides of the link reveal whether cleanup started before validation.
                 await symlink(external, join(project, workspace), 'junction');
                 await mkdir(join(project, 'node_modules'));
                 await writeFile(join(project, 'node_modules', 'keep.txt'), 'untouched');
@@ -83,6 +87,7 @@ test('npm cleanup removes only the selected generated artifacts and unlinks targ
             await mkdir(join(project, 'scripts'), { recursive: true });
             await mkdir(join(project, 'problems'));
             await mkdir(join(project, 'data', 'backups'), { recursive: true });
+            // All modes should preserve the project files, problem progress and database backups.
             const preserved = ['package.json', 'package-lock.json', 'problems/progress.json', 'data/justcode.sqlite', 'data/backups/saved.sqlite'];
             await mkdir(external);
             await writeFile(join(external, 'keep.txt'), 'external');
@@ -95,6 +100,7 @@ test('npm cleanup removes only the selected generated artifacts and unlinks targ
             }
             for (const file of caches) await writeFile(join(project, file), 'build cache');
             await writeFile(join(project, 'frontend/source.ts'), 'source');
+            // Removing a link to a build directory must leave the target directory intact.
             await rm(join(project, 'frontend/dist'), { recursive: true });
             await symlink(external, join(project, 'frontend/dist'), 'junction');
             execFileSync(process.execPath, ['scripts/clean.cjs', mode], { cwd: project });

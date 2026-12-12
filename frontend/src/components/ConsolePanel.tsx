@@ -3,6 +3,7 @@ import { Problem, ExecutionResult } from '../types';
 import TestcaseTab from './TestcaseTab';
 import ResultPanel from './ResultPanel';
 
+// The workspace chooses the active tab so it can switch to results when execution starts.
 interface ConsolePanelProps {
     problem: Problem;
     activeTab: 'testcase' | 'result';
@@ -13,6 +14,9 @@ interface ConsolePanelProps {
     onSubmit: () => void;
 }
 
+// In visible mode, choosing a different case changes only the preview.
+// Run checks all visible cases or one custom input, depending on the mode.
+// Submit checks both visible and hidden cases.
 const ConsolePanel: FC<ConsolePanelProps> = ({
     problem,
     activeTab,
@@ -22,7 +26,7 @@ const ConsolePanel: FC<ConsolePanelProps> = ({
     onRun,
     onSubmit,
 }) => {
-    // Keep input mode and custom text here so Run uses them from either console tab.
+    // Store the input here so Run works from either tab.
     const [inputMode, setInputMode] = useState<'visible' | 'custom'>('visible');
     const [customInput, setCustomInput] = useState('');
 
@@ -63,7 +67,7 @@ const ConsolePanel: FC<ConsolePanelProps> = ({
                 </div>
             </div>
             <div className="console-content">
-                {/* Keep TestcaseTab mounted so switching to Result preserves the selected case. */}
+                {/* Keep the test cases mounted so switching to Result preserves the selected case. */}
                 <div hidden={activeTab !== 'testcase'}>
                     <TestcaseTab
                         problem={problem}

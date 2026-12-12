@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FC } from 'react';
 import type { SolveRecord } from '../types';
 
+// Use saved records for the rankings and the current start time for the live timer.
 interface SolveStatsPanelProps {
     records: SolveRecord[];
     attemptStartedAt: number;
 }
 
+// Show elapsed time in minutes and seconds, adding hours for longer attempts.
 const formatDuration = (durationMs?: number): string => {
     if (durationMs === undefined) return '—';
     const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
@@ -19,17 +21,18 @@ const formatDuration = (durationMs?: number): string => {
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
 };
 
+// Show a dash if an older record lacks the browser's request time.
 const formatSubmitDuration = (durationMs?: number): string => {
-    // Older progress files have no request timing; display a placeholder instead of inventing one.
     if (durationMs === undefined) return '—';
     return `${Math.max(1, Math.round(durationMs))}ms`;
 };
 
+// Treat missing times as infinity so the chart can skip them when choosing its scale.
 const getSubmitDuration = (record: SolveRecord): number => {
-    // Browser request timings and server judge durations are independent measurements.
     return record.submitDurationMs ?? Number.POSITIVE_INFINITY;
 };
 
+// Display valid dates in local time and leave unrecognized timestamps unchanged.
 const formatSolvedAt = (value: string): string => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value;
@@ -41,9 +44,9 @@ const formatSolvedAt = (value: string): string => {
     });
 };
 
+// Rank only submissions with a measured browser request time, fastest first.
+// Break ties by shorter total attempt time, then earlier solve time.
 const rankRecords = (records: SolveRecord[]) => {
-    // Rank by browser request duration, then total attempt time, then timestamp.
-    // Request duration includes compilation, process startup, tests, and HTTP overhead.
     return records.filter(record => record.submitDurationMs !== undefined)
         .sort((a, b) =>
             getSubmitDuration(a) - getSubmitDuration(b) ||
@@ -56,7 +59,7 @@ const rankRecords = (records: SolveRecord[]) => {
         }));
 };
 
-// Show local accepted-submission history and the current wall-clock attempt time.
+// Show the current attempt timer and the user's previous accepted submissions.
 const SolveStatsPanel: FC<SolveStatsPanelProps> = ({ records, attemptStartedAt }) => {
     const [expanded, setExpanded] = useState(false);
     const [currentElapsedMs, setCurrentElapsedMs] = useState(() => Date.now() - attemptStartedAt);
@@ -67,11 +70,11 @@ const SolveStatsPanel: FC<SolveStatsPanelProps> = ({ records, attemptStartedAt }
         latestRank,
         maxSubmitDuration,
     } = useMemo(() => {
-        // Derive the ranking from saved records so separate UI state cannot drift from history.
+        // Recalculate the ranking from saved records so it stays in sync with the history.
         const rankedRecords = rankRecords(records);
         const latestRecord = records.length > 0 ? records[records.length - 1] : null;
         let bestTotalRecord: SolveRecord | null = null;
-        // Start with a nonzero chart scale; records without request timing do not expand it.
+        // Start the scale at one millisecond to avoid dividing by zero.
         let maxSubmitDuration = 1;
 
         for (const record of records) {
@@ -99,6 +102,7 @@ const SolveStatsPanel: FC<SolveStatsPanelProps> = ({ records, attemptStartedAt }
 
     useEffect(() => {
         if (!expanded) return;
+        // Calculate from the start time so the timer catches up when the panel reopens.
         const updateElapsed = () => {
             setCurrentElapsedMs(Date.now() - attemptStartedAt);
         };

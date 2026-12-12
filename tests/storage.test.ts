@@ -22,6 +22,7 @@ const progress: ProblemProgress = {
 test('storage protects existing data and serializes concurrent mutations', async t => {
     const root = await fs.mkdtemp(path.join(tmpdir(), 'justcode-storage-'));
     const service = await ProblemService.open(root);
+    // Share one database between two services that can write to the same problem directory.
     const secondService = new ProblemService(root, service.practice);
     const problemDir = path.join(root, 'problems', 'example');
     const hiddenFile = path.join(problemDir, 'testcases_hidden.json');
@@ -29,6 +30,7 @@ test('storage protects existing data and serializes concurrent mutations', async
     try {
         await service.saveProblem('example', data);
         await t.test('concurrent append calls across service instances retain every testcase', async () => {
+            // Alternate writers and give every case a unique value so a lost update is easy to spot.
             await Promise.all(Array.from({ length: 20 }, (_, n) => (n % 2 ? service : secondService).importHiddenTestcases('example', {
                 mode: 'append', sourceType: 'content', content: JSON.stringify([{ input: { n }, output: n }]),
             })));
@@ -40,18 +42,21 @@ test('storage protects existing data and serializes concurrent mutations', async
         await t.test('duplicate imports retain hidden cases, templates, and progress', async () => {
             await service.saveProgress('example', progress);
             const files = [hiddenFile, path.join(problemDir, 'template.py')];
+            // Check that a duplicate import leaves the contents of both files unchanged.
             const before = await Promise.all(files.map(file => fs.readFile(file, 'utf-8')));
             await assert.rejects(service.saveProblem('example', data), { code: 'EEXIST' });
             assert.deepEqual(await Promise.all(files.map(file => fs.readFile(file, 'utf-8'))), before);
             assert.deepEqual(await service.getProgress('example'), progress);
         });
         await t.test('invalid imports do not publish partial problem directories', async () => {
+            // Reject both missing cases and a difficulty stored in the wrong format.
             await assert.rejects(service.saveProblem('invalid', { ...data, metadata: { ...metadata, id: 'invalid' }, visibleTestcases: [] }), { code: 'EINVAL' });
             await assert.rejects(service.saveProblem('invalid', { ...data, metadata: { ...metadata, id: 'invalid', difficulty: ['Easy'] } as unknown as ProblemMetadata }), { code: 'EINVAL' });
             assert.deepEqual(await fs.readdir(path.join(root, 'problems')), ['example']);
         });
         await t.test('template write failure removes staging files without publishing a partial problem', async () => {
             const originalWrite = fs.writeFile;
+            // Fail only the template write so the service has to clean up an incomplete import.
             const write = t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof fs.writeFile>) => {
                 if (String(args[0]).endsWith('template.py')) throw new Error('simulated template write failure');
                 return originalWrite(...args);
@@ -67,6 +72,7 @@ test('storage protects existing data and serializes concurrent mutations', async
             const visibleFile = path.join(problemDir, 'testcases_visible.json');
             const original = await fs.readFile(visibleFile);
             try {
+                // Corrupt the saved file directly to bypass checks that normally run during import.
                 for (const invalid of [[], [{ input: { n: 1 } }], [{ input: { x: 1 }, output: 1 }]]) {
                     await fs.writeFile(visibleFile, JSON.stringify(invalid));
                     assert.deepEqual(await service.getAllProblems(), []);
@@ -84,6 +90,7 @@ test('storage protects existing data and serializes concurrent mutations', async
             await assert.rejects(service.importHiddenTestcases('example', {
                 mode: 'append', sourceType: 'content', content: '[{"input":{"n":2},"output":2}]',
             }), /output field/);
+            // Test broken JSON separately from a valid JSON object that lacks an answer.
             await fs.writeFile(hiddenFile, '{broken');
             await assert.rejects(service.getProblemForExecution('example'));
             await assert.rejects(service.importHiddenTestcases('example', {
@@ -92,16 +99,19 @@ test('storage protects existing data and serializes concurrent mutations', async
             assert.equal(await fs.readFile(hiddenFile, 'utf-8'), '{broken');
             assert.equal((await service.getProblemForRun('example')).visibleTestcases.length, 1);
             assert.equal('hiddenTestcases' in await service.getProblem('example'), false);
+            // Replacing the whole file should recover the problem without reading the damaged cases.
             await service.importHiddenTestcases('example', { mode: 'replace', sourceType: 'content', content: '[{"input":{"n":2},"output":2}]' });
             assert.equal((await service.getProblemForExecution('example')).hiddenTestcases?.length, 1);
         });
         await t.test('after migration only SQLite changes when saving progress', async () => {
+            // Mark the old progress file so any accidental write to it is visible.
             await fs.writeFile(progressFile, 'original snapshot');
             await service.saveProgress('example', progress);
             assert.deepEqual(await service.getProgress('example'), progress);
             assert.equal(await fs.readFile(progressFile, 'utf-8'), 'original snapshot');
         });
         await t.test('unrelated directories do not prevent listing valid progress', async () => {
+            // An extra directory on disk should never create a practice record.
             await fs.mkdir(path.join(root, 'problems', 'NOT-A-PROBLEM'));
             assert.deepEqual(Object.keys(await service.getAllProgress()), ['example']);
         });
@@ -113,6 +123,7 @@ test('storage protects existing data and serializes concurrent mutations', async
             }), { code: 'EINVAL' });
             await assert.rejects(service.deleteProblem('EXAMPLE'), { code: 'EINVAL' });
             assert.equal((await service.getProblemMetadata('example')).id, 'example');
+            // Point a problem link outside the problems directory and check that its target stays intact.
             const outside = path.join(root, 'outside');
             await fs.mkdir(outside);
             await fs.writeFile(path.join(outside, 'progress.json'), 'outside');
@@ -137,9 +148,10 @@ test('large file reads within one group do not overlap and a failure releases th
     let attempts = 0;
     let active = 0;
     let peak = 0;
-    // Simulate near-limit files without allocating them in the test suite.
+    // Report the largest allowed file size while returning just two bytes on successful reads.
     t.mock.method(fs, 'open', async () => ({
         stat: async () => ({ isFile: () => true, size: MAX_DATA_BYTES }),
+        // Delay each read to expose any overlap and fail the first one to test recovery.
         readFile: async () => {
             const attempt = ++attempts;
             peak = Math.max(peak, ++active);
@@ -167,6 +179,7 @@ for (const operation of ['catalog', 'import'] as const) {
         try {
             await service.saveProblem('slow', { ...data, metadata: { ...metadata, id: 'slow' } });
             await service.saveProblem('example', data);
+            // Make both files appear large, then pause only the background read for the slow problem.
             t.mock.method(fs, 'open', async (...args: Parameters<typeof fs.open>) => {
                 const file = await open(...args);
                 if (path.basename(String(args[0])) === 'testcases_visible.json') {
@@ -178,7 +191,7 @@ for (const operation of ['catalog', 'import'] as const) {
                 }
                 return file;
             });
-            // A shared FIFO would block the interactive reads until the watchdog fires.
+            // Limit the wait to five seconds so a blocked read fails the test without hanging it.
             let timedOut = false;
             const watchdog = setTimeout(() => {
                 timedOut = true;
@@ -213,6 +226,7 @@ test('large UTF-8 files retain multibyte characters across read boundaries', asy
     const directory = await fs.mkdtemp(path.join(tmpdir(), 'justcode-utf8-'));
     const file = path.join(directory, 'editorial.md');
     try {
+        // Start a Chinese character one byte before the 4 MiB boundary to test decoding across reads.
         const content = 'a'.repeat(4 * 1024 * 1024 - 1) + '中文😀' + 'b'.repeat(512 * 1024 - 10) + '😀';
         await fs.writeFile(file, content);
         assert.equal(await readTextFile(file), content);
@@ -226,6 +240,7 @@ test('failed atomic replacement keeps the previous file and removes temporary ou
     const file = path.join(directory, 'data.json');
     try {
         await writeJsonAtomic(file, { original: true });
+        // Fail the rename after the replacement has been written to a temporary file.
         const rename = t.mock.method(fs, 'rename', async () => { throw new Error('simulated rename failure'); });
         await assert.rejects(writeJsonAtomic(file, { replacement: true }), /simulated rename failure/);
         rename.mock.restore();
@@ -240,6 +255,7 @@ test('failed atomic replacement keeps the previous file and removes temporary ou
 test('storage and hidden imports preserve exact large integer tokens', async () => {
     const root = await fs.mkdtemp(path.join(tmpdir(), 'justcode-exact-storage-'));
     const service = await ProblemService.open(root);
+    // Use the largest Java long and a smaller integer that JavaScript would round.
     const largeMetadata = { ...metadata, params: [{ name: 'n', type: 'long' }], returnType: 'long' };
     const testcase = parseJson('{"input":{"n":9223372036854775807},"output":9223372036854775807}');
     try {

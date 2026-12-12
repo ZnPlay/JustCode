@@ -1,5 +1,5 @@
-// Add only standard names actually referenced by the downloaded snippet. The
-// imports become visible template lines, so compiler diagnostics need no offset.
+// Look for common library types that LeetCode templates use without importing them.
+// Show any new imports in the editor so compiler line numbers match the code users see.
 const JAVA_UTIL_TYPES = [
     'List', 'ArrayList', 'LinkedList', 'Map', 'HashMap', 'LinkedHashMap', 'TreeMap',
     'Set', 'HashSet', 'LinkedHashSet', 'TreeSet', 'Queue', 'Deque', 'ArrayDeque',
@@ -12,6 +12,7 @@ const PYTHON_TYPING_TYPES = [
     'MutableMapping', 'Callable', 'Literal', 'Collection',
 ];
 
+// Add missing Java utility imports after the package declaration and keep existing names intact.
 export function addJavaStandardImports(code: string): string {
     const existingImports = [...code.matchAll(/^\s*import\s+(?!static\b)([\w.]+(?:\*)?)\s*;/gm)].map(match => match[1]);
     if (existingImports.includes('java.util.*')) return code;
@@ -26,11 +27,13 @@ export function addJavaStandardImports(code: string): string {
     return code.slice(0, position) + (position ? '\n' : '') + prelude + code.slice(position);
 }
 
+// Check which names a Python template already defines before adding imports from typing.
 export function addPythonStandardImports(code: string): string {
     const imported = new Set<string>();
     for (const match of code.matchAll(/^\s*from\s+[\w.]+\s+import\s+(\([^)]*\)|[^\n]+)/gm)) {
         if (/^\s*from\s+typing\s+import\s/.test(match[0]) && match[1].trim() === '*') return code;
         for (const entry of match[1].replace(/[()]/g, '').split(',')) {
+            // An alias is the name the rest of the template can use.
             const binding = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*(?:#.*)?$/.exec(entry);
             if (binding) imported.add(binding[2] || binding[1]);
         }
@@ -40,8 +43,9 @@ export function addPythonStandardImports(code: string): string {
         !new RegExp(`^\\s*(?:(?:class|def)\\s+${name}\\b|${name}\\s*=)`, 'm').test(code));
     if (!missing.length) return code;
     const prelude = `from typing import ${missing.join(', ')}\n`;
-    // Future imports must remain before every ordinary import. Imported snippets
-    // with a module docstring retain it when they also have a future import.
+    // Insert typing imports after the last __future__ import so Python accepts the order.
+    // Without a __future__ import, the new line goes at the start of the file.
+    // In that case Python no longer treats an existing opening string as the module docstring.
     const futures = [...code.matchAll(/^from\s+__future__\s+import\s+(?:\([^)]*\)|[^\n]+)\n?/gm)];
     const lastFuture = futures[futures.length - 1];
     const position = lastFuture ? lastFuture.index! + lastFuture[0].length : 0;

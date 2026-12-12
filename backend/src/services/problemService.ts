@@ -16,17 +16,19 @@ import {
     Testcase,
 } from '../types';
 
-// The catalog lives on disk; user practice data lives in SQLite.
+// Keep problem files on disk and store personal drafts and submissions in SQLite.
 export class ProblemService {
     private readonly projectRoot: string;
     private readonly problemsDir: string;
 
-    // Source and compiled service files resolve to the same project root, regardless of cwd.
+    // Resolve the project root once so later changes to the working directory cannot move the catalog.
     constructor(projectRoot: string, readonly practice: PracticeDatabase) {
         this.projectRoot = path.resolve(projectRoot);
         this.problemsDir = path.join(this.projectRoot, 'problems');
     }
 
+    // Mark unfinished submissions as interrupted without running them again.
+    // Resume pending deletions before opening the catalog.
     static async open(root = PROJECT_ROOT): Promise<ProblemService> {
         const practice = await PracticeDatabase.open(root);
         const service = new ProblemService(root, practice);
@@ -40,23 +42,26 @@ export class ProblemService {
         }
     }
 
-    // Require lowercase IDs to prevent path traversal and aliases on case-insensitive filesystems.
+    // Restrict IDs to safe file names and use lowercase so two IDs cannot refer to the same directory.
     private validateProblemId(problemId: string): void {
         if (!isProblemId(problemId)) {
             throw invalidInput('Invalid problem ID');
         }
     }
 
+    // Check both the ID and the deletion record before building a problem path.
     private getProblemDir(problemId: string): string {
         this.validateProblemId(problemId);
         this.assertAvailable(problemId);
         return path.join(this.problemsDir, problemId);
     }
 
+    // Block access until cleanup has removed both the old files and the matching practice data.
     private assertAvailable(problemId: string): void {
         if (this.practice.deletionToken(problemId)) throw new RequestError('Problem deletion is pending', 409);
     }
 
+    // Require real directories at both levels so a link cannot redirect access to another folder.
     private async assertProblemDirectory(problemDir: string): Promise<void> {
         for (const directory of new Set([this.problemsDir, problemDir])) {
             const stat = await fs.lstat(directory);
@@ -66,7 +71,7 @@ export class ProblemService {
         }
     }
 
-    // Parse JSON here; callers must validate the resulting data shape.
+    // Parse the file here and let each caller check the fields it needs.
     private async readJsonFile(filePath: string, group?: ReadGroup): Promise<unknown> {
         await this.assertProblemDirectory(path.dirname(filePath));
         const content = await readTextFile(filePath, group);
@@ -78,23 +83,24 @@ export class ProblemService {
         return validateMetadata(await this.readJsonFile(path.join(problemDir, 'problem.json'), group), path.basename(problemDir));
     }
 
-    // Read in parallel with metadata. Callers validate each set once with its parameter types.
+    // Read and parse the visible tests as JSON.
+    // The caller validates the cases once it has the problem metadata.
     private readVisibleTestcases(problemDir: string, group?: ReadGroup): Promise<unknown> {
         return this.readJsonFile(path.join(problemDir, 'testcases_visible.json'), group);
     }
 
-    // A missing hidden testcase file is allowed so newly imported problems can still run.
+    // New imports can run before the user adds hidden tests.
     private async readHiddenTestcases(problemDir: string, group?: ReadGroup): Promise<unknown> {
         try {
             return await this.readJsonFile(path.join(problemDir, 'testcases_hidden.json'), group);
         } catch (error) {
-            // Treat a missing file as an empty test set, but report corruption instead of reducing coverage.
+            // Only a missing file counts as an empty set because ignoring damaged tests could change the verdict.
             if (hasErrorCode(error, 'ENOENT')) return [];
             throw error;
         }
     }
 
-    // Resolve an existing project-relative file and require its real path to stay inside the project.
+    // Accept a path relative to the project root for imports that are too large to paste.
     private async readProjectRelativeFile(projectPath: string): Promise<string> {
         if (typeof projectPath !== 'string') throw invalidInput('Project path is required');
         const rawPath = projectPath.trim();
@@ -125,8 +131,9 @@ export class ProblemService {
         }
     }
 
-    // Parse supplied JSON and validate testcase structure and parameter names.
-    // This does not verify value types or the correctness of expected answers.
+    // Check the size, structure and parameter names of the incoming test cases.
+    // A null output skips the return type check, even when the problem expects an integer.
+    // The importer checks the format but cannot verify that the supplied answers are correct.
     private parseHiddenTestcases(content: string, metadata: ProblemMetadata): Testcase[] {
         if (Buffer.byteLength(content, 'utf-8') > MAX_DATA_BYTES) {
             throw invalidInput('Hidden testcase content cannot exceed 64 MB');
@@ -139,7 +146,7 @@ export class ProblemService {
         }
     }
 
-    // List valid problem directories with non-empty visible tests, sorted by display title.
+    // List problems with valid metadata and at least one visible test.
     async getAllProblems(): Promise<ProblemMetadata[]> {
         await this.assertProblemDirectory(this.problemsDir);
         const entries = await fs.readdir(this.problemsDir, { withFileTypes: true });
@@ -149,30 +156,33 @@ export class ProblemService {
                 try {
                     const problemDir = this.getProblemDir(entry.name);
                     const metadata = await this.readProblemMetadata(problemDir, 'background');
-                    // Exclude problems without valid visible tests so listed problems can be run.
+                    // Apply the checks shared by both languages when listing visible tests.
+                    // Java checks declared integer parameters before compilation.
+                    // Without params, the default sortArray runner checks each integer at runtime.
                     validateTestcases(await this.readVisibleTestcases(problemDir, 'background'), metadata, false);
                     return metadata;
                 } catch {
-                    // Skip a problem if its metadata, visible tests, or required storage paths are invalid.
+                    // Skip this entry so a damaged problem cannot prevent the rest of the catalog from loading.
                     console.warn(`Skipping invalid problem directory: ${entry.name}`);
                     return null;
                 }
             }))
             .filter((problem): problem is ProblemMetadata => problem !== null);
 
-        // Sort by the full display title, not by the numeric problem ID.
+        // Sort by the complete title shown in the list, including any number at the start.
         problems.sort((a, b) => a.title.localeCompare(b.title));
 
         return problems;
     }
 
-    // Load display data and visible tests; hidden tests are omitted.
+    // Load the description, starter code and visible tests for the problem page.
     async getProblem(problemId: string): Promise<Problem> {
         const problemDir = this.getProblemDir(problemId);
 
         const metadata = await this.readProblemMetadata(problemDir);
 
-        // A missing template yields an empty editor buffer; other read failures are still errors.
+        // Return an empty template for a missing file and report other read errors.
+        // The editor uses a saved draft for that language when one exists.
         const templates = metadata.supportedLanguages.map(async (lang) => {
             const ext = lang === 'java' ? 'java' : 'py';
             const templatePath = path.join(problemDir, `template.${ext}`);
@@ -184,7 +194,7 @@ export class ProblemService {
             }
         });
 
-        // The detail page does not need hidden tests, so avoid exposing them or reading their large files.
+        // Skip large hidden test files because the browser should never receive their contents.
         const [templateEntries, visibleTestcases, editorial] = await Promise.all([
             Promise.all(templates),
             this.readVisibleTestcases(problemDir),
@@ -218,7 +228,7 @@ export class ProblemService {
         };
     }
 
-    // Custom Run supplies its own input, so only metadata is needed.
+    // Run with custom input needs only the problem metadata because the user supplies the test case.
     async getProblemMetadata(problemId: string): Promise<ProblemMetadata> {
         return this.readProblemMetadata(this.getProblemDir(problemId));
     }
@@ -234,7 +244,7 @@ export class ProblemService {
         return { metadata, visibleTestcases: validateTestcases(visibleTestcases, metadata, false) };
     }
 
-    // Append or replace locally supplied hidden testcases after structural validation.
+    // Check the supplied hidden tests before adding them to the set or replacing it.
     async importHiddenTestcases(
         problemId: string,
         request: HiddenTestcaseImportRequest
@@ -252,7 +262,7 @@ export class ProblemService {
         const problemDir = this.getProblemDir(problemId);
         return withStorageLock(problemDir, async () => {
             const metadata = await this.readProblemMetadata(problemDir, 'background');
-            // Content comes from pasted or uploaded text; project paths are read only after containment checks.
+            // Read a local file only after checking its path, or use JSON sent by the browser.
             const content = request.sourceType === 'content'
                 ? request.content
                 : request.projectPath
@@ -264,8 +274,8 @@ export class ProblemService {
             }
 
             const incomingTestcases = this.parseHiddenTestcases(content, metadata);
-            // Validate incoming data before writing. Append also validates the existing file;
-            // replace skips that read so it can replace a corrupt hidden-test file.
+            // Append checks the existing tests before combining them with the new ones.
+            // Replace skips the old file so users can repair a damaged test set.
             const existingTestcases = request.mode === 'append'
                 ? validateTestcases(await this.readHiddenTestcases(problemDir, 'background'), metadata)
                 : [];
@@ -282,7 +292,7 @@ export class ProblemService {
         });
     }
 
-    // Create a new problem directory; reject an existing ID without overwriting its files.
+    // Check the problem and its templates before creating a directory for the import.
     async saveProblem(problemId: string, data: {
         metadata: ProblemMetadata;
         templates: Record<string, string>;
@@ -305,7 +315,7 @@ export class ProblemService {
             await this.assertProblemDirectory(this.problemsDir);
             try {
                 await fs.lstat(problemDir);
-                // Import creates new problems only, preserving templates, progress, and hidden tests on duplicates.
+                // Reject duplicate IDs to preserve the existing templates, progress and hidden tests.
                 throw Object.assign(new Error(`Problem "${problemId}" already exists`), { code: 'EEXIST' });
             } catch (error) {
                 if (!hasErrorCode(error, 'ENOENT')) throw error;
@@ -326,11 +336,13 @@ export class ProblemService {
         });
     }
 
+    // Return null for an existing problem that has no saved progress yet.
     async getProgress(problemId: string): Promise<ProblemProgress | null> {
         await this.assertProblemDirectory(this.getProblemDir(problemId));
         return this.practice.progress(problemId)[problemId] ?? null;
     }
 
+    // Check again after waiting for the lock because another request may have deleted the problem.
     async saveProgress(problemId: string, progress: ProblemProgress): Promise<void> {
         const dir = this.getProblemDir(problemId);
         await withStorageLock(dir, async () => {
@@ -340,10 +352,12 @@ export class ProblemService {
         });
     }
 
+    // Include every saved draft and solve record when the caller asks for full progress.
     async getAllProgress(): Promise<Record<string, ProblemProgress>> {
         return this.practice.progress();
     }
 
+    // Check for retries and record each new submission under the same lock used for deletion.
     async admitSubmission(request: IdentifiedSubmit, takeSlot: () => void) {
         const dir = this.getProblemDir(request.problemId);
         return withStorageLock(dir, async () => {
@@ -354,7 +368,7 @@ export class ProblemService {
             const problem = await this.getProblemForExecution(request.problemId);
             if (!problem.metadata.supportedLanguages.includes(request.language)) throw new RequestError('Language is not supported by this problem');
             if (!problem.visibleTestcases.length && !problem.hiddenTestcases?.length) throw new RequestError('Problem has no testcases');
-            // Another problem may have used the same request ID while its files were being read.
+            // Recheck the ID because a submission for another problem could have claimed it during the file reads.
             const concurrent = this.practice.replay(request);
             if (concurrent) return { existing: concurrent };
             this.practice.begin(request);
@@ -362,12 +376,14 @@ export class ProblemService {
         });
     }
 
+    // Move the problem aside before removing its history so a restart can resume either step.
     private async finishDeletion(id: string, token: string): Promise<void> {
         this.validateProblemId(id);
         if (PROTECTED_PROBLEMS.has(id) || !/^[0-9a-f-]{36}$/.test(token)) throw new Error('Invalid deletion journal');
         await this.assertProblemDirectory(this.problemsDir);
         const source = path.join(this.problemsDir, id);
         const staged = path.join(this.problemsDir, '.delete-' + token);
+        // A missing directory may mean an earlier cleanup finished that step before a crash.
         const inspect = async (dir: string) => {
             try { await this.assertProblemDirectory(dir); return true; }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return false; throw error; }
@@ -381,6 +397,7 @@ export class ProblemService {
         this.practice.finishDeletion(id);
     }
 
+    // Save a token before changing any files and reuse it if an earlier deletion stopped halfway.
     async deleteProblem(problemId: string): Promise<void> {
         this.validateProblemId(problemId);
         if (PROTECTED_PROBLEMS.has(problemId)) throw new RequestError('Cannot delete built-in problems', 403);

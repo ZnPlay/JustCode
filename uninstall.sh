@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 
-# Stop on cleanup errors so the script does not report a complete uninstall.
+# Stop on unhandled failures that the main script can detect.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ASSUME_YES=0
 
+# Report why cleanup stopped and return a failure code to the caller.
 die() {
     echo "錯誤：$*" >&2
     exit 1
 }
 
+# Show the cleanup scope and available options without removing files.
 usage() {
     echo "用法：./uninstall.sh [--yes]"
     echo ""
@@ -43,11 +45,12 @@ if [ ! -f "package.json" ] || [ ! -d "frontend" ] || [ ! -d "backend" ]; then
     die "請從 JustCode 專案內的 uninstall.sh 執行，或確認專案檔案完整。"
 fi
 
-# Reject symlinked workspaces before cleanup so nested paths cannot delete files outside the project.
+# Reject linked workspaces because their build folders could be outside the project.
 if [ -L "$SCRIPT_DIR/frontend" ] || [ -L "$SCRIPT_DIR/backend" ]; then
     die "frontend/backend 不可為符號連結；請先確認實際清理範圍。"
 fi
 
+# Check each cleanup path against the project root before removing it.
 safe_remove() {
     local rel_path="$1"
     local target="$SCRIPT_DIR/$rel_path"
@@ -62,7 +65,7 @@ safe_remove() {
         die "拒絕移除專案根目錄。"
     fi
 
-    # Remove a symlink itself, even when its target is missing; never recurse into its target.
+    # Remove the link itself even if it points to a missing file.
     if [ -e "$target" ] || [ -L "$target" ]; then
         if [ -d "$target" ] && [ ! -L "$target" ]; then
             rm -rf -- "$target"
@@ -82,7 +85,7 @@ echo "原始碼、配置文件與 package-lock.json 將被保留"
 echo "專案目錄：$SCRIPT_DIR"
 echo ""
 
-# Require interactive confirmation unless --yes was explicitly supplied.
+# Ask for confirmation unless the caller supplied -y or --yes.
 if (( ASSUME_YES == 0 )); then
     if [ ! -t 0 ]; then
         die "非互動式環境請加上 --yes 明確確認，例如：./uninstall.sh --yes"
@@ -123,7 +126,8 @@ safe_remove "temp"
 safe_remove "backend/temp"
 
 DSSTORE_COUNT=0
-# Remove Finder metadata while leaving Git's internal files untouched.
+# Remove Finder metadata outside the Git directory.
+# The loop reads file names from find without checking its exit status.
 while IFS= read -r -d '' dsstore_path; do
     rm -f -- "$dsstore_path"
     DSSTORE_COUNT=$((DSSTORE_COUNT + 1))

@@ -8,13 +8,16 @@ import { isProblemId, isRecord } from './problemValidation';
 import { hasErrorCode, readTextFile } from './storage';
 import type { ProblemProgress } from '../types';
 
+// The source and compiled services sit the same number of directories below the project root.
 export const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 
+// Create missing directories and reject a symbolic link at the final path.
 export async function ensureDirectory(dir: string): Promise<void> {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     if (!(await fs.lstat(dir)).isDirectory()) throw new Error(`Expected a directory: ${dir}`);
 }
 
+// Check the database and its extra SQLite files before opening any of them.
 export async function databasePath(root: string, name = 'justcode.sqlite'): Promise<string> {
     const dir = path.join(root, 'data');
     await ensureDirectory(dir);
@@ -29,6 +32,8 @@ export async function databasePath(root: string, name = 'justcode.sqlite'): Prom
     return file;
 }
 
+// Each progress row owns its language drafts and submissions.
+// Deletion records stay separate so cleanup can resume after the progress row is gone.
 const schema = `
     CREATE TABLE progress (
         problemId TEXT PRIMARY KEY NOT NULL, selectedLanguage TEXT NOT NULL CHECK(selectedLanguage IN ('java','python3')),
@@ -53,6 +58,7 @@ const schema = `
     CREATE TABLE deletions (problemId TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL UNIQUE);
 `;
 
+// Skip empty placeholders from older versions and keep the original save time for real drafts.
 function legacyProgress(raw: string): ProblemProgress | null {
     const data = parseJson(raw);
     if (isRecord(data) && data.status === 'none' && data.selectedLanguage === '' && data.lastUpdated === '' &&
@@ -65,6 +71,7 @@ function legacyProgress(raw: string): ProblemProgress | null {
     return { ...progress, lastUpdated: data.lastUpdated };
 }
 
+// Copy the old progress files before migration so the original data remains available.
 async function snapshotLegacyFiles(root: string): Promise<string | undefined> {
     const problems = path.join(root, 'problems');
     await ensureDirectory(problems);
@@ -80,6 +87,7 @@ async function snapshotLegacyFiles(root: string): Promise<string | undefined> {
                 if (hasErrorCode(error, 'ENOENT')) continue;
                 throw new Error(`Cannot read ${file}: ${String(error)}`);
             }
+            // Create a backup directory only when there is at least one progress file to copy.
             if (!staging) {
                 const backups = path.join(root, 'data', 'backups');
                 await ensureDirectory(backups);
@@ -89,6 +97,7 @@ async function snapshotLegacyFiles(root: string): Promise<string | undefined> {
         }
         if (!staging) return;
         const snapshot = path.join(path.dirname(staging), 'legacy-' + randomUUID());
+        // Publish the backup only after every file has been copied.
         await fs.rename(staging, snapshot);
         return snapshot;
     } catch (error) {
@@ -97,6 +106,7 @@ async function snapshotLegacyFiles(root: string): Promise<string | undefined> {
     }
 }
 
+// Create the tables and import the backup in one transaction so a failed migration can be retried.
 export async function migratePractice(db: Database.Database, root: string): Promise<void> {
     const version = db.pragma('user_version', { simple: true });
     if (version === 1) return;
@@ -109,7 +119,7 @@ export async function migratePractice(db: Database.Database, root: string): Prom
         const submission = db.prepare(`INSERT INTO submissions
             (id,problemId,language,submittedAt,finishedAt,state,source,legacyId,verdict,passedTestcases,totalTestcases,durationMs,submitDurationMs)
             VALUES (?,?,?,?,?,'completed','legacy',?,'AC',?,?,?,?)`);
-        // Import the exact files in the backup, one problem at a time.
+        // Read the backup one problem at a time so later edits to the original files cannot change the import.
         for (const file of snapshot ? readdirSync(snapshot) : []) {
             const id = path.basename(file, '.json');
             let data: ProblemProgress | null;
@@ -122,6 +132,7 @@ export async function migratePractice(db: Database.Database, root: string): Prom
             progress.run(id, data.selectedLanguage, data.solveRecords?.length ? 'solved' : data.status, data.lastUpdated);
             for (const [language, code] of Object.entries(data.code)) draft.run(id, language, code);
             for (const record of data.solveRecords ?? []) {
+                // Older records only include the acceptance time, so use it for both timestamps.
                 const at = new Date(record.solvedAt).toISOString();
                 submission.run(randomUUID(), id, record.language, at, at, record.id, record.passedTestcases,
                     record.totalTestcases, record.durationMs ?? null, record.submitDurationMs ?? null);
@@ -131,6 +142,7 @@ export async function migratePractice(db: Database.Database, root: string): Prom
     })();
 }
 
+// Let SQLite copy a consistent snapshot even if the server is still writing to the database.
 export async function backupPractice(root: string): Promise<string> {
     const source = await databasePath(root);
     const db = new Database(source, { readonly: true, fileMustExist: true });

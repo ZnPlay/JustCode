@@ -10,6 +10,7 @@ test('every bundled testcase satisfies its declared domain and independent oracl
         for (const kind of ['visible', 'hidden']) {
             const cases = JSON.parse(await readFile(new URL(`../problems/${id}/testcases_${kind}.json`, import.meta.url), 'utf8'));
             counts[id].push(cases.length);
+            // Recompute the answer from each input so a mistake in the stored output fails the test.
             for (const [index, testcase] of cases.entries()) {
                 const context = `${id} ${kind} case ${index + 1}`;
                 assert.deepEqual(Object.keys(testcase.input).sort(), metadata.params.map((p: { name: string }) => p.name).sort(), context);
@@ -28,6 +29,7 @@ test('every bundled testcase satisfies its declared domain and independent oracl
             }
         }
     }
+    // Check that both README files list the actual counts in visible and hidden order.
     assert.deepEqual(counts, { 'add-two-integers': [2, 50], 'sort-array': [3, 69] });
     for (const language of ['README.md', 'READMEzhTW.md']) {
         const readme = await readFile(new URL(`../${language}`, import.meta.url), 'utf8');

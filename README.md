@@ -43,6 +43,7 @@ Open **-27. Add Two Integers**. The first example gives you `12` and `5` and exp
 ```python
 class Solution:
     def sum(self, num1: int, num2: int) -> int:
+        # Return the sum so the judge can compare it with the expected answer.
         return num1 + num2
 ```
 
@@ -51,6 +52,7 @@ class Solution:
 ```java
 class Solution {
     public int sum(int num1, int num2) {
+        // Return the sum so the judge can compare it with the expected answer.
         return num1 + num2;
     }
 }

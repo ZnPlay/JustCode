@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+// Use the Clipboard API when possible and fall back to copying selected text.
 const copyTextToClipboard = async (text: string) => {
-    // Try the async clipboard API, then fall back if it is unavailable or rejects the write.
     if (navigator.clipboard?.writeText) {
         try {
             await navigator.clipboard.writeText(text);
@@ -18,6 +18,7 @@ const copyTextToClipboard = async (text: string) => {
     textarea.style.top = '0';
     textarea.style.left = '-9999px';
     const previousFocus = document.activeElement;
+    // Place the temporary field inside any open parent dialog so it can receive focus.
     (previousFocus?.closest('dialog[open]') ?? document.body).appendChild(textarea);
     textarea.focus();
     textarea.select();
@@ -31,6 +32,7 @@ const copyTextToClipboard = async (text: string) => {
     }
 };
 
+// Read the text on each click so the button copies the code currently on display.
 export function CopyButton({ getText }: { getText: () => string }) {
     const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
@@ -45,6 +47,7 @@ export function CopyButton({ getText }: { getText: () => string }) {
         };
     }, []);
 
+    // Restart the feedback timer on each click so a previous timer cannot clear the new result.
     const handleCopy = useCallback(async () => {
         const request = ++requestRef.current;
         if (timerRef.current !== null) clearTimeout(timerRef.current);
@@ -54,7 +57,7 @@ export function CopyButton({ getText }: { getText: () => string }) {
         } catch {
             state = 'failed';
         }
-        // Ignore an older copy request or a result received after unmounting.
+        // Show feedback only for the latest click while the button is still on screen.
         if (!mountedRef.current || request !== requestRef.current) return;
         setCopyState(state);
         timerRef.current = setTimeout(() => {

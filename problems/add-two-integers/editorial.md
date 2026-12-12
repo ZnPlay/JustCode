@@ -38,6 +38,7 @@ While the solution is simple, it's a good exercise to understand:
 ```java
 class Solution {
     public int sum(int num1, int num2) {
+        // Even the largest possible sum fits in a Java int.
         return num1 + num2;
     }
 }
@@ -46,6 +47,7 @@ class Solution {
 ```python
 class Solution:
     def sum(self, num1: int, num2: int) -> int:
+        # Addition also works when one or both inputs are negative.
         return num1 + num2
 ```
 
@@ -73,6 +75,8 @@ Repeat until there's no carry left.
 ```java
 class Solution {
     public int sum(int num1, int num2) {
+        // XOR adds the bits without carrying.
+        // Move each carry one bit to the left and add it on the next pass.
         while (num2 != 0) {
             int carry = (num1 & num2) << 1;
             num1 = num1 ^ num2;
@@ -86,16 +90,17 @@ class Solution {
 ```python
 class Solution:
     def sum(self, num1: int, num2: int) -> int:
-        # Limit carry propagation to 32 bits so the loop terminates for negative inputs.
+        # Keep only 32 bits so carries stop even when a number is negative.
         MASK = 0xFFFFFFFF
         MAX_INT = 0x7FFFFFFF
 
+        # XOR adds the bits, and the next pass adds the shifted carry.
         while num2 & MASK:
             carry = ((num1 & num2) << 1) & MASK
             num1 = (num1 ^ num2) & MASK
             num2 = carry
 
-        # Interpret the 32-bit result as a signed two's-complement integer.
+        # Convert values above MAX_INT back to negative numbers using the sign bit.
         return num1 if num1 <= MAX_INT else ~(num1 ^ MASK)
 ```
 
@@ -137,7 +142,7 @@ Result: 17 ✓
 **Wrong:**
 ```java
 public int sum(int num1, int num2) {
-    // This is not a valid Java statement and does not return the sum.
+    // A bare addition is invalid in Java and leaves the caller without a result.
     num1 + num2;
 }
 ```
@@ -145,6 +150,7 @@ public int sum(int num1, int num2) {
 **Correct:**
 ```java
 public int sum(int num1, int num2) {
+    // Send the result back to the caller with return.
     return num1 + num2;
 }
 ```
@@ -153,13 +159,14 @@ public int sum(int num1, int num2) {
 
 **Wrong:**
 ```python
-# Instance methods need self before the problem parameters.
+# Python passes the instance first, so this method has no room for both numbers.
 def sum(num1: int, num2: int) -> int:
     return num1 + num2
 ```
 
 **Correct:**
 ```python
+# The self parameter receives the instance and leaves both inputs for the numbers.
 def sum(self, num1: int, num2: int) -> int:
     return num1 + num2
 ```

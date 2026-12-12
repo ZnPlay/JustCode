@@ -4,10 +4,13 @@ import type { ActivityCounts, ActivityFilter, DailyActivity, Judgement, Submissi
 import { isProblemId } from './problemValidation';
 import { RequestError } from '../requestValidation';
 
+// History pages omit large fields such as source code and individual test results.
 export const summaryColumns = 'id, problemId, language, submittedAt, finishedAt, state, verdict, passedTestcases, totalTestcases, judgeDurationMs, submitDurationMs, durationMs, source';
+// Count every submission, but count each problem only once in each group.
 const counts = `COUNT(*) AS submissions, COUNT(CASE WHEN verdict='AC' THEN 1 END) AS accepted,
     COUNT(DISTINCT problemId) AS practicedProblems, COUNT(DISTINCT CASE WHEN verdict='AC' THEN problemId END) AS solvedProblems`;
 
+// Compare the parsed date with the input to catch impossible dates like February 30.
 function queryDate(input: unknown): string | undefined {
     if (input === undefined) return;
     if (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
@@ -17,6 +20,7 @@ function queryDate(input: unknown): string | undefined {
     throw new RequestError('Dates must be valid calendar dates in YYYY-MM-DD format');
 }
 
+// Validate the filters once so history and daily totals use the same date range and time zone.
 export function activityFilter(query: Record<string, unknown>): ActivityFilter {
     const { language, problemId, timezone = 'UTC' } = query;
     if (language !== undefined && language !== 'java' && language !== 'python3') throw new RequestError('Invalid language');
@@ -30,6 +34,7 @@ export function activityFilter(query: Record<string, unknown>): ActivityFilter {
     return { language, problemId, timezone, from, to };
 }
 
+// Use the default only when the caller leaves out the page number or page size.
 export function pageNumber(value: unknown, fallback: number, maximum: number): number {
     if (value === undefined) return fallback;
     if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > maximum) {
@@ -38,13 +43,14 @@ export function pageNumber(value: unknown, fallback: number, maximum: number): n
     return Number(value);
 }
 
+// Build the SQL filters separately from their values so SQLite treats user input as data.
 function conditions(filter: ActivityFilter) {
     const parts: string[] = [];
     const bindings: Record<string, string> = {};
     if (filter.problemId) { parts.push('problemId = @problemId'); bindings.problemId = filter.problemId; }
     if (filter.language) { parts.push('language = @language'); bindings.language = filter.language; }
-    // Narrow the time index first. The exact date is resolved in the browser's zone,
-    // including days with DST transitions or a historical change of offset.
+    // Use the time index to find nearby submissions, allowing an extra UTC day on each side.
+    // Then check the exact local date so daylight saving changes do not shift the boundaries.
     if (filter.from) {
         parts.push('submittedAt >= @earliest AND local_day(submittedAt, @timezone) >= @from');
         const earliest = new Date(filter.from + 'T00:00:00Z');
@@ -53,6 +59,7 @@ function conditions(filter: ActivityFilter) {
     }
     if (filter.to) {
         parts.push('submittedAt < @latest AND local_day(submittedAt, @timezone) <= @to');
+        // The upper bound excludes midnight, so advance past both the last day and the extra day.
         const latest = new Date(filter.to + 'T00:00:00Z');
         latest.setUTCDate(latest.getUTCDate() + 2);
         Object.assign(bindings, { to: filter.to, latest: latest.getUTCFullYear() > 9999 ? 'Z' : latest.toISOString(), timezone: filter.timezone });
@@ -60,12 +67,15 @@ function conditions(filter: ActivityFilter) {
     return { where: parts.length ? ' WHERE ' + parts.join(' AND ') : '', bindings };
 }
 
+// Read submission history and activity statistics from the same set of records.
 export class ActivityQueries {
+    // Group UTC timestamps by local day and reuse the date formatter while the time zone stays the same.
     constructor(private readonly db: Database.Database) {
         let currentZone: string | undefined;
         let formatter: Intl.DateTimeFormat;
         db.function('local_day', { deterministic: true }, (at: string, zone: string) => {
             if (zone !== currentZone) {
+                // The Swedish date format puts the year first so dates sort correctly as text.
                 formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
                 currentZone = zone;
             }
@@ -73,6 +83,7 @@ export class ActivityQueries {
         });
     }
 
+    // Load the stored result for a single submission when opening its details or checking a retry.
     detail(id: string): SubmissionDetail | undefined {
         const row = this.db.prepare(`SELECT ${summaryColumns}, code, resultJson, error FROM submissions WHERE id=?`).get(id) as
             (SubmissionSummary & { code: string | null; resultJson: string | null; error: string | null }) | undefined;
@@ -81,6 +92,7 @@ export class ActivityQueries {
         return { ...detail, result: resultJson === null ? null : parseJson(resultJson) as Judgement };
     }
 
+    // Use the ID to keep page order consistent when two submissions have the same timestamp.
     list(filter: ActivityFilter, page: number, limit: number): SubmissionPage {
         const { where, bindings } = conditions(filter);
         const total = this.db.prepare(`SELECT COUNT(*) FROM submissions${where}`).pluck().get(bindings) as number;
@@ -90,6 +102,7 @@ export class ActivityQueries {
         return { items, total, page, limit };
     }
 
+    // Recount distinct problems across the full range so solving one on two days counts only once.
     daily(filter: ActivityFilter): DailyActivity {
         const { where, bindings } = conditions(filter);
         const days = this.db.prepare(`SELECT local_day(submittedAt,@timezone) AS date, ${counts}

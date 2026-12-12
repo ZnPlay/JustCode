@@ -3,6 +3,7 @@ import { memo, useEffect, useState, type FC } from 'react';
 import { Problem, Testcase } from '../types';
 import HiddenTestcaseModal from './HiddenTestcaseModal';
 
+// The console keeps the input mode and custom text so Run can use both from either tab.
 interface TestcaseTabProps {
     problem: Problem;
     inputMode: 'visible' | 'custom';
@@ -11,7 +12,7 @@ interface TestcaseTabProps {
     onCustomInputChange: (value: string) => void;
 }
 
-// Unmount the formatted strings when the user switches to custom input.
+// Skip formatting large visible cases while the user is editing custom input.
 const VisibleTestcase = memo(function VisibleTestcase({ testcase }: { testcase: Testcase }) {
     return (
         <div>
@@ -31,6 +32,7 @@ const VisibleTestcase = memo(function VisibleTestcase({ testcase }: { testcase: 
     );
 });
 
+// Let users inspect visible cases, enter custom input or import hidden cases.
 const TestcaseTab: FC<TestcaseTabProps> = ({
     problem,
     inputMode,
@@ -38,12 +40,12 @@ const TestcaseTab: FC<TestcaseTabProps> = ({
     onInputModeChange,
     onCustomInputChange,
 }) => {
-    // This selection controls display only; Run executes all visible testcases.
+    // Selecting a case from Custom Input returns to visible mode and previews that case.
     const [selectedTestcase, setSelectedTestcase] = useState(0);
     const [showHiddenTests, setShowHiddenTests] = useState(false);
     const selectedVisibleTestcase = problem.visibleTestcases[selectedTestcase];
 
-    // Reset an out-of-range selection if the supplied visible testcase list shrinks.
+    // Return to the first case if the selected one disappears.
     useEffect(() => {
         if (selectedTestcase >= problem.visibleTestcases.length) {
             setSelectedTestcase(0);
@@ -71,7 +73,7 @@ const TestcaseTab: FC<TestcaseTabProps> = ({
                         aria-pressed={inputMode === 'custom'}
                         className={`testcase-tab ${inputMode === 'custom' ? 'active' : ''}`}
                         onClick={() => {
-                            // Seed an empty custom input from the first visible case to show the required JSON shape.
+                            // Fill an empty custom input with the first example to show the expected JSON format.
                             if (!customInput && problem.visibleTestcases.length > 0) {
                                 onCustomInputChange(stringifyJson(problem.visibleTestcases[0].input, 2));
                             }

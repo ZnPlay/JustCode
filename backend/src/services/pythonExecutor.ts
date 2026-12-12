@@ -8,9 +8,11 @@ import { COMPILE_TIMEOUT_MS, EXECUTION_TIMEOUT_MS, PYTHON_SANDBOX_IMAGE, RESULT_
 import { SandboxRunner } from './sandboxRunner';
 import { cleanupWorkspace, createWorkspace, executeTestcases, ExecutionSummary, parseTestcaseOutput, TestcaseExecution } from './executionUtils';
 
+// Check the Python solution and use a generated script to call it with each test case.
 export class PythonExecutor {
     private readonly sandboxRunner = new SandboxRunner();
 
+    // Start a fresh Python process for each case so global variables cannot carry over.
     private async runTestcase(workspaceDir: string, testcase: Testcase, timeoutMs: number, returnType?: string): Promise<TestcaseExecution> {
         const startTime = performance.now();
         const result = await this.sandboxRunner.execute({
@@ -18,12 +20,14 @@ export class PythonExecutor {
             args: ['runner.py'],
             cwd: workspaceDir,
             timeoutMs,
+            // HTTP requests and test files have size limits, but the runner applies no extra limit to stdin.
             stdin: stringifyJson(testcase.input),
             image: PYTHON_SANDBOX_IMAGE,
         });
         return parseTestcaseOutput(result, testcase, Math.round(performance.now() - startTime), returnType);
     }
 
+    // Show syntax errors in the editor only when they point to the user's solution file.
     private parsePythonSyntaxErrors(stderr: string): CompilationError[] {
         const errors: CompilationError[] = [];
         const message = stderr.match(/(?:SyntaxError|IndentationError|TabError):[^\n]+/)?.[0] || 'Syntax error';
@@ -35,6 +39,7 @@ export class PythonExecutor {
         return errors;
     }
 
+    // Check the test data first, then share one deadline across the syntax check and all test cases.
     async executeCode(
         userCode: string,
         testcases: Testcase[],
@@ -53,8 +58,8 @@ export class PythonExecutor {
         try {
             await fs.writeFile(path.join(workspaceDir, 'solution.py'), userCode);
             await fs.writeFile(path.join(workspaceDir, 'runner.py'), this.getRunnerTemplate(metadata));
-            // Validate syntax without executing imports or top-level user code. Runtime
-            // exceptions named SyntaxError must remain RE, not editor compilation errors.
+            // Compile the source without running imports or other code in the solution.
+            // A SyntaxError raised while the solution runs still counts as a runtime error.
             const compiled = await this.sandboxRunner.execute({
                 command: 'python3',
                 args: ['-c', 'import sys; getattr(sys, "set_int_max_str_digits", lambda _: None)(0); compile(open("solution.py", encoding="utf-8").read(), "solution.py", "exec")'],
@@ -79,20 +84,21 @@ export class PythonExecutor {
         }
     }
 
+    // Generate a script that passes inputs to the solution in the order the problem specifies.
     private getRunnerTemplate(metadata?: ProblemMetadata): string {
         const functionName = metadata?.functionName || 'sortArray';
         const params = metadata?.params || [{ name: 'nums', type: 'int[]' }];
-        // Encode the name list as JSON, then encode that JSON as a Python string literal.
-        // json.loads restores the names without inserting them as runner variable names.
+        // Encode the list of names as JSON and then quote that JSON for the Python script.
+        // Python reads the names as data so they never become variable names in the generated code.
         const names = JSON.stringify(JSON.stringify(params.map(param => param.name)));
         return `import json
 import sys
-# The request/output byte and execution-time budgets bound integer conversion.
-# Python 3.11+ otherwise adds a separate decimal-string digit limit.
+# Python 3.11 and later normally limit the number of decimal digits in an integer conversion.
+# Allow longer integers here while the judge still limits output size and run time.
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
 from solution import Solution
-
+# Pass inputs in the declared order and mark the answer so the judge can separate it from printed logs.
 def main():
     try:
         data = json.load(sys.stdin)

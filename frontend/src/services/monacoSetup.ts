@@ -5,8 +5,8 @@ import 'monaco-editor/languages/definitions/java/register';
 import 'monaco-editor/languages/definitions/python/register';
 import 'monaco-editor/editor/browser/coreCommands';
 
-// The API-only entry does not register editing commands, hover diagnostics,
-// or tokenization actions. Keep those features without loading other languages.
+// Monaco's core API leaves out features such as editing commands and error tooltips.
+// Register the features the editor uses while loading only Java and Python support.
 import 'monaco-editor/features/codeEditor/register';
 import 'monaco-editor/features/codicon/register';
 import 'monaco-editor/features/clipboard/register';
@@ -47,8 +47,8 @@ import 'monaco-editor/features/wordHighlighter/register';
 import 'monaco-editor/features/wordOperations/register';
 import 'monaco-editor/features/wordPartOperations/register';
 
-// Java and Python use local tokenizers; the generic editor worker handles
-// text operations. No CDN loader or language-service workers are needed.
+// Local modules highlight Java and Python syntax, so one worker can handle general text operations.
+// Pass Monaco to the React loader to avoid downloading a second copy.
 self.MonacoEnvironment = {
     getWorker: () => new EditorWorker(),
 };

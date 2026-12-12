@@ -5,8 +5,10 @@ import { Problem, ExecutionResult, Language, ProblemProgress, SolveRecord } from
 import ConsolePanel from '../components/ConsolePanel';
 import ResizableSplitPane from '../components/ResizableSplitPane';
 
+// Load Monaco only when the workspace needs an editor.
 const CodeEditor = lazy(() => import('../components/CodeEditor'));
 
+// Manage one problem's drafts, running request and solve history together.
 const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
     const [problem, setProblem] = useState<Problem | null>(null);
     const [description, setDescription] = useState<typeof import('../components/ProblemDescription') | 'failed'>();
@@ -28,14 +30,15 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
     const attemptStartedAtRef = useRef(attemptStartedAt);
     const mountedRef = useRef(false);
     const progressRef = useRef<ProblemProgress | null>(null);
-    // Track the current draft, last successful save, and latest requested save separately.
-    // A request is not a saved revision until it succeeds.
+    // Track the newest edit, the last successful save and the pending save separately.
+    // Only a successful response confirms that a draft was saved.
     const revisionRef = useRef(0);
     const savedRevisionRef = useRef(0);
     const pendingSaveRef = useRef<{ revision: number; promise: Promise<void> } | null>(null);
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const executionRef = useRef<AbortController | null>(null);
 
+    // Save pending edits now and reuse any request already saving the same revision.
     const flushProgress = useCallback(() => {
         if (saveTimerRef.current !== null) {
             clearTimeout(saveTimerRef.current);
@@ -60,6 +63,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         return promise;
     }, [id]);
 
+    // Reload only after saving drafts from every problem opened in this tab.
     const reloadAfterSaving = async () => {
         setReloading(true);
         setUnsavedProblem(undefined);
@@ -69,7 +73,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
             if (!mountedRef.current || savedRevisionRef.current < revision) break;
             const unsaved = await problemsApi.waitForSaves();
             if (!mountedRef.current) return;
-            // An edit can arrive while a different problem's write is pending.
+            // Check again if the user typed while another problem was saving.
             if (revision !== revisionRef.current) continue;
             if (unsaved) setUnsavedProblem(unsaved);
             else window.location.reload();
@@ -78,11 +82,11 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         if (mountedRef.current) setReloading(false);
     };
 
+    // Update the draft immediately so switching languages or resetting uses the latest code.
+    // While the user types, wait one second after the last edit before saving.
     const updateProgress = (updates: Partial<ProblemProgress>, immediate = false) => {
         if (!progressRef.current) return;
         const next = { ...progressRef.current, ...updates };
-        // Update the draft before debouncing I/O: language switches, Reset, and
-        // accepted submissions must always merge with the newest editor text.
         progressRef.current = next;
         revisionRef.current += 1;
         if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
@@ -95,8 +99,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
 
     useEffect(() => {
         mountedRef.current = true;
-        // Warn before leaving with unsaved changes; starting a save cannot guarantee
-        // that an HTTP request will finish before the page closes.
+        // Warn the user that closing the page can interrupt the final save.
         const warnUnsavedChanges = (event: BeforeUnloadEvent) => {
             if (revisionRef.current > savedRevisionRef.current) {
                 void flushProgress();
@@ -109,12 +112,12 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
             mountedRef.current = false;
             executionRef.current?.abort();
             window.removeEventListener('beforeunload', warnUnsavedChanges);
-            // Route changes must flush the pending debounce, not discard it.
+            // Save pending edits when leaving a problem, even if the timer has not fired.
             void flushProgress();
         };
     }, [flushProgress]);
 
-    // A slow or failed Markdown download must not block the editor or draft saves.
+    // Load the Markdown renderer separately so a failed download cannot block editing or saving.
     useEffect(() => {
         let active = true;
         void import('../components/ProblemDescription').then(
@@ -128,6 +131,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         const controller = new AbortController();
         setLoading(true);
         setLoadError(null);
+        // Load the problem and its progress together to restore a supported language and the matching draft.
         const load = async () => {
             try {
                 const [data, progress] = await Promise.all([
@@ -146,6 +150,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                     lastUpdated: progress?.lastUpdated ?? '',
                 };
                 progressRef.current = normalized;
+                // Retry any draft that failed to save on a previous visit.
                 if (problemsApi.hasUnsavedProgress(id)) {
                     revisionRef.current += 1;
                     void flushProgress();
@@ -169,6 +174,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         return () => controller.abort();
     }, [id, loadRevision, flushProgress]);
 
+    // Editing clears outdated results and retries while preserving any earlier solve.
     const handleCodeChange = (value: string) => {
         if (!progressRef.current) return;
         setRetrySubmission(null);
@@ -180,6 +186,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         });
     };
 
+    // Keep the current code before restoring the other language's draft or starter template.
     const handleLanguageChange = (language: Language) => {
         if (!problem || !progressRef.current || language === selectedLanguage) return;
         const codeMap = { ...progressRef.current.code, [selectedLanguage]: code };
@@ -192,16 +199,19 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         updateProgress({ code: codeMap, selectedLanguage: language }, true);
     };
 
+    // Run or submit a copy of the current code so editing can continue while it executes.
     const execute = async (submit: boolean, inputMode: 'visible' | 'custom' = 'visible', customInput?: string, retryId?: string) => {
-        // A ref closes the interval before React disables the buttons.
+        // Block duplicate clicks immediately, even before React disables the buttons.
         if (executionRef.current) return;
         const controller = new AbortController();
         executionRef.current = controller;
         const submittedCode = code;
         const submittedLanguage = selectedLanguage;
+        // A retry reuses the original ID so the server can recognize the same submission.
         const submissionId = submit ? retryId ?? crypto.randomUUID() : null;
         const submitStartedAt = Date.now();
         const startedAt = attemptStartedAtRef.current;
+        // Check both language and code before showing a result or offering a retry.
         const ownsCurrentBuffer = () => {
             const current = progressRef.current;
             return !controller.signal.aborted && current?.selectedLanguage === submittedLanguage
@@ -219,8 +229,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                 : await problemsApi.runCode(id, submittedCode, submittedLanguage, inputMode, customInput, controller.signal);
             if (controller.signal.aborted) return;
 
-            // Diagnostics belong to the executed buffer; edits made while the
-            // request was running must not receive stale compiler markers.
+            // Only show compiler messages for the code that produced them.
             if (ownsCurrentBuffer()) {
                 setExecutionResult(result);
             }
@@ -232,6 +241,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                     attemptStartedAtRef.current = completedAt;
                     setAttemptStartedAt(completedAt);
                 }
+                // Skip timing a retry because it cannot measure how long the original request took.
                 if (!retryId) {
                     try {
                         await problemsApi.saveTiming(submissionId, Math.max(1, completedAt - submitStartedAt),
@@ -240,7 +250,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
                         if (!controller.signal.aborted) setHistoryNotice('Submission saved. Browser timing could not be saved.');
                     }
                 }
-                // The database owns solve history. Merge its view into the current buffer without queuing a draft write.
+                // Refresh the solve history from the database without overwriting newer edits.
                 if (accepted && !controller.signal.aborted) {
                     try {
                         const saved = await problemsApi.savedProgress(id, controller.signal);
@@ -271,6 +281,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         }
     };
 
+    // Restore and save the starter template for just the selected language.
     const handleReset = () => {
         if (!problem) return;
         handleCodeChange(problem.templates[selectedLanguage]);
@@ -287,7 +298,7 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
         </div>;
     }
 
-    // Browsers can cache a failed dynamic import for the lifetime of the page.
+    // Offer a full reload because the browser may remember a failed module download.
     const descriptionPane = () => {
         if (description === 'failed') {
             return <div className="error-message" role="alert">
@@ -363,9 +374,10 @@ const ProblemWorkspace: FC<{ id: string }> = ({ id }) => {
     );
 };
 
+// Read the problem ID from the route and open its workspace.
 const ProblemDetail: FC = () => {
     const { id } = useParams<{ id: string }>();
-    // Key by problem ID so navigation resets editor state, timers, and request ownership.
+    // A new key gives each problem a fresh editor, timer and request state.
     return id ? <ProblemWorkspace key={id} id={id} /> : <div>Problem not found</div>;
 };
 

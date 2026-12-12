@@ -12,6 +12,7 @@ import { LeetCodeService } from '../backend/src/services/leetcodeService';
 import { ExecutionResult, ProblemMetadata, ProblemProgress } from '../backend/src/types';
 
 test('API validates requests, protects local access and preserves judge failures', async t => {
+    // Use real HTTP requests with fake storage and execution so each test controls the server response.
     const metadata: ProblemMetadata = {
         id: 'test', title: 'Test', difficulty: 'Easy', tags: [], description: '', examples: [],
         constraints: [], supportedLanguages: ['python3'], functionSignatures: { java: '', python3: '' },
@@ -21,8 +22,10 @@ test('API validates requests, protects local access and preserves judge failures
     const service = {
         getAllProblems: async () => [metadata],
         getProblemMetadata: async () => metadata,
+        // Include a hidden case here so the test can tell whether the route removes it.
         getProblem: async () => ({ metadata, templates: {}, visibleTestcases: [], hiddenTestcases: [{ secret: true }] }),
         getProblemForRun: async () => ({ metadata, visibleTestcases: [{ input: { a: 1 }, output: 1 }] }),
+        // Use different inputs for visible and hidden cases so the test can distinguish them.
         getProblemForExecution: async () => ({
             metadata, visibleTestcases: [{ input: { a: 1 }, output: 1 }], hiddenTestcases: [{ input: { a: 2 }, output: 2 }],
         }),
@@ -34,6 +37,7 @@ test('API validates requests, protects local access and preserves judge failures
         status: 'WA', testcaseResults: [{ index: 0, status: 'Failed', actual: 42, expected: null }],
         totalTestcases: 1, passedTestcases: 0,
     };
+    // Let each test change the fake judge's response without restarting the server.
     let execute = async () => result;
     t.mock.method(CodeExecutorFactory, 'getExecutor', () => ({ executeCode: () => execute() }));
     const server = createApp(createProblemRouter(service, importer)).listen(0, '127.0.0.1');
@@ -41,6 +45,7 @@ test('API validates requests, protects local access and preserves judge failures
     const address = server.address();
     assert(address && typeof address === 'object');
     const base = `http://127.0.0.1:${address.port}`;
+    // Omitting the body lets us test an empty request separately from a JSON null value.
     const request = (path: string, body?: unknown, method = 'POST', headers: Record<string, string> = {}) =>
         fetch(base + path, {
             method, headers: { 'Content-Type': 'application/json', ...headers },
@@ -51,6 +56,7 @@ test('API validates requests, protects local access and preserves judge failures
     try {
         await t.test('rejects external origins and rebinding hosts; accepts local frontend', async () => {
             assert.equal((await request('/health', undefined, 'GET', { Origin: 'https://evil.example' })).status, 403);
+            // Use the HTTP client to send a different Host header while still connecting to the local server.
             const reboundStatus = await new Promise<number | undefined>((resolve, reject) => {
                 const req = httpRequest(base + '/health', { headers: { Host: 'evil.example' } }, response => {
                     response.resume();
@@ -65,6 +71,7 @@ test('API validates requests, protects local access and preserves judge failures
             assert.equal((await request('/health', undefined, 'GET')).status, 200);
         });
         await t.test('rejects malformed bodies, invalid languages and custom input shapes', async () => {
+            // The problem accepts Python code and expects a single input field named "a".
             for (const body of [null, [], {}, { ...valid, problemId: '../test' }, { ...valid, language: 'ruby' },
                 { ...valid, language: 'java' }, { ...valid, code: '' }, { ...valid, inputMode: 'other' },
                 { ...valid, customInput: 'null' }, { ...valid, customInput: '[]' },
@@ -78,6 +85,7 @@ test('API validates requests, protects local access and preserves judge failures
             assert.equal((await request('/api/run')).status, 400);
         });
         await t.test('custom execution accepts returned values but retains infrastructure RE', async () => {
+            // Custom runs have no expected answer, so any valid return value counts as a success.
             const success = await (await request('/api/run', valid)).json();
             assert.equal(success.status, 'AC');
             assert.equal(success.testcaseResults[0].actual, 42);
@@ -94,17 +102,20 @@ test('API validates requests, protects local access and preserves judge failures
                 assert.equal((await request('/api/progress/test', body, 'PUT')).status, 400);
             }
             assert.equal(saved, undefined);
+            // An invalid client timestamp makes it clear whether the server supplies its own time.
             assert.equal((await request('/api/progress/test', { ...progress, lastUpdated: 'invalid' }, 'PUT')).status, 200);
             assert(saved && Number.isFinite(Date.parse(saved.lastUpdated)));
         });
         await t.test('does not disclose hidden tests, delete builtins, or overwrite existing imports', async () => {
             const detail = await (await request('/api/problems/test', undefined, 'GET')).json();
             assert.equal('hiddenTestcases' in detail, false);
+            // Changing the case of a bundled problem ID must leave its protection in place.
             assert.equal((await request('/api/problems/sort-array', undefined, 'DELETE')).status, 403);
             assert.equal((await request('/api/problems/SORT-ARRAY', undefined, 'DELETE')).status, 403);
             assert.equal((await request('/api/import-problem', { url: 'https://leetcode.com/problems/test/' })).status, 409);
         });
         await t.test('bounds concurrent executions and releases capacity after completion', async () => {
+            // Keep both execution slots busy until the third request gets a response.
             let release!: () => void;
             const gate = new Promise<void>(resolve => { release = resolve; });
             let started = 0;
@@ -137,6 +148,7 @@ test('API validates requests, protects local access and preserves judge failures
 
 
 test('HTTP parser preserves client statuses, compressed JSON, exact integers and safe server errors', async () => {
+    // Use simple routes to test how the app handles errors before and after it parses a request.
     const routes = express.Router();
     routes.post('/echo', (req, res) => res.json(req.body));
     routes.get('/failure', (_req, _res, next) => next(new Error('private server detail')));
@@ -158,6 +170,7 @@ test('HTTP parser preserves client statuses, compressed JSON, exact integers and
             });
             assert.equal(response.status, expected);
         }
+        // Compare raw JSON text because parsing it with JSON.parse would round these integers.
         const exact = '{"min":-9223372036854775808,"max":9223372036854775807,"nested":[9007199254740993]}';
         for (const [encoding, body] of [
             ['identity', exact], ['gzip', gzipSync(exact)], ['deflate', deflateSync(exact)],
@@ -168,6 +181,7 @@ test('HTTP parser preserves client statuses, compressed JSON, exact integers and
             assert.equal(response.status, 200);
             assert.equal(await response.text(), exact);
         }
+        // Even an error marked as a success must keep private details out of the response.
         for (const path of ['/failure', '/invalid-status']) {
             const response = await fetch(base + '/api' + path);
             assert.equal(response.status, 500);
@@ -199,6 +213,7 @@ test('custom run rejects a Python integer that overflows its declared double res
                 code: 'class Solution:\n    def echo(self, data):\n        return 10 ** 400',
                 inputMode: 'custom', customInput: '{"data":0}' }),
         });
+        // HTTP 200 means the judge responded, even when the submitted code produced an invalid value.
         assert.equal(response.status, 200);
         const result = await response.json();
         assert.equal(result.status, 'RE');

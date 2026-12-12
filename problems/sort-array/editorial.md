@@ -131,22 +131,24 @@ Both implementations use three-way partitioning and process the smaller side fir
 ```java
 class Solution {
     public int[] sortArray(int[] nums) {
+        // Sort the array in place and return it for the judge to check.
         if (nums != null) quickSort(nums, 0, nums.length - 1);
         return nums;
     }
 
+    // Split each range into values below, equal to and above the pivot.
     private void quickSort(int[] nums, int left, int right) {
         while (left < right) {
             int pivot = nums[left + (right - left) / 2];
             int lt = left, i = left, gt = right;
-            // Group equal values together so they are excluded from later partitions.
+            // Skip the entire group of equal values on later passes.
             while (i <= gt) {
                 if (nums[i] < pivot) swap(nums, lt++, i++);
-                // Recheck i after swapping from the unclassified right side.
+                // Check index i again because the value coming from the right has not been compared yet.
                 else if (nums[i] > pivot) swap(nums, i, gt--);
                 else i++;
             }
-            // Recurse into the smaller partition and loop over the larger one to bound stack depth.
+            // Use recursion only on the smaller side to keep the call stack short.
             if (lt - left < right - gt) {
                 quickSort(nums, left, lt - 1);
                 left = gt + 1;
@@ -157,6 +159,7 @@ class Solution {
         }
     }
 
+    // Use a temporary variable so swapping two values cannot overwrite either one.
     private void swap(int[] nums, int i, int j) {
         int temp = nums[i];
         nums[i] = nums[j];
@@ -170,12 +173,13 @@ import random
 
 class Solution:
     def sortArray(self, nums: list[int]) -> list[int]:
+        # Each pair marks the first and last index of a range still to sort.
         stack = [(0, len(nums) - 1)]
         while stack:
             left, right = stack.pop()
             while left < right:
                 lt, gt = self._three_way_partition(nums, left, right)
-                # Process the smaller partition now and defer the larger one to bound the stack size.
+                # Work on the smaller side first so the stack keeps only a few pending ranges.
                 if lt - left < right - gt:
                     stack.append((gt + 1, right))
                     right = lt - 1
@@ -185,17 +189,19 @@ class Solution:
         return nums
 
     def _three_way_partition(self, nums: list[int], left: int, right: int) -> tuple[int, int]:
+        # Return the boundaries of the group equal to this randomly chosen pivot.
         pivot = nums[random.randint(left, right)]
         lt, i, gt = left, left, right
-        # Maintain values below the pivot in [left, lt), equal values in [lt, i),
-        # and greater values in (gt, right]; [i, gt] is still unclassified.
+        # Within this range, values before lt are smaller and values after gt are larger.
+        # The equal group starts at lt and ends just before i.
+        # Only positions i through gt still need a comparison.
         while i <= gt:
             if nums[i] < pivot:
                 nums[lt], nums[i] = nums[i], nums[lt]
                 lt += 1
                 i += 1
             elif nums[i] > pivot:
-                # Recheck i because the value swapped from gt has not been classified yet.
+                # Check i again because the value moved from gt has not been compared yet.
                 nums[gt], nums[i] = nums[i], nums[gt]
                 gt -= 1
             else:
@@ -242,11 +248,13 @@ class Solution {
         if (nums == null || nums.length <= 1) {
             return nums;
         }
+        // Reuse the same temporary array for every merge.
         int[] temp = new int[nums.length];
         mergeSort(nums, 0, nums.length - 1, temp);
         return nums;
     }
     
+    // Sort each half before combining the two ordered ranges.
     private void mergeSort(int[] nums, int left, int right, int[] temp) {
         if (left >= right) {
             return;
@@ -264,7 +272,7 @@ class Solution {
             temp[i] = nums[i];
         }
         
-        // i and j read the left and right halves of temp; k writes the merged values into nums.
+        // Read both halves of temp with i and j, and write the next value to nums at k.
         int i = left;
         int j = mid + 1;
         int k = left;
@@ -293,9 +301,11 @@ class Solution:
     def sortArray(self, nums: list[int]) -> list[int]:
         if len(nums) <= 1:
             return nums
+        # Both ends of the range are included, so the last index is one less than the length.
         self._merge_sort(nums, 0, len(nums) - 1)
         return nums
 
+    # Sort both halves before merging them into the original list.
     def _merge_sort(self, nums: list[int], left: int, right: int) -> None:
         if left >= right:
             return
@@ -305,8 +315,10 @@ class Solution:
         self._merge(nums, left, mid, right)
 
     def _merge(self, nums: list[int], left: int, mid: int, right: int) -> None:
+        # Copy the range first so writing into nums cannot overwrite unread values.
         temp = nums[left:right + 1]
-        # i and j index the copied slice from zero; k indexes the original array.
+        # Read the copy with i and j, starting at zero for the left half.
+        # Write to the original list with k, starting at left.
         i = 0
         j = mid - left + 1
         k = left
@@ -371,12 +383,12 @@ class Solution {
         
         int n = nums.length;
         
-        // Build from the last parent upward so each node's child subtrees are already heaps.
+        // Start with the last parent so each child already heads a valid heap when its parent is checked.
         for (int i = n / 2 - 1; i >= 0; i--) {
             heapify(nums, n, i);
         }
         
-        // Move the maximum into the sorted suffix and exclude that suffix from the next heap repair.
+        // Move the largest value to the end and shrink the heap by one.
         for (int i = n - 1; i > 0; i--) {
             swap(nums, 0, i);
             heapify(nums, i, 0);
@@ -386,7 +398,7 @@ class Solution {
     }
     
     private void heapify(int[] nums, int n, int i) {
-        // Repair the heap iteratively to keep auxiliary space constant.
+        // Swap with the larger child until both children are no larger than their parent.
         while (true) {
             int largest = i;
             int left = 2 * i + 1;
@@ -399,6 +411,7 @@ class Solution {
         }
     }
     
+    // Use a temporary variable so swapping two values cannot overwrite either one.
     private void swap(int[] nums, int i, int j) {
         int temp = nums[i];
         nums[i] = nums[j];
@@ -415,11 +428,11 @@ class Solution:
 
         n = len(nums)
 
-        # Build from the last parent upward so each node's child subtrees are already heaps.
+        # Start with the last parent so each child already heads a valid heap when its parent is checked.
         for i in range(n // 2 - 1, -1, -1):
             self._heapify(nums, n, i)
 
-        # Move the maximum into the sorted suffix and repair only the remaining heap.
+        # Move the largest value to the end and shrink the heap by one.
         for i in range(n - 1, 0, -1):
             nums[0], nums[i] = nums[i], nums[0]
             self._heapify(nums, i, 0)
@@ -427,7 +440,7 @@ class Solution:
         return nums
 
     def _heapify(self, nums: list[int], n: int, i: int) -> None:
-        # Repair the heap iteratively to keep auxiliary space constant.
+        # Swap with the larger child until both children are no larger than their parent.
         while True:
             largest = i
             left = 2 * i + 1
@@ -488,15 +501,15 @@ class Solution {
             max = Math.max(max, num);
         }
         
-        // The problem bounds limit the count array to at most 100001 entries.
-        // Offset values by min so negative numbers map to nonnegative indices.
+        // The allowed range from -50000 to 50000 needs at most 100001 counters.
+        // Subtract min so even the smallest negative number gets index zero.
         int range = max - min + 1;
         int[] count = new int[range];
         for (int num : nums) {
             count[num - min]++;
         }
         
-        // Rebuild integer values in order; this variant does not preserve identities of equal-key records.
+        // Write each number as often as it occurred, starting with the smallest.
         int index = 0;
         for (int i = 0; i < range; i++) {
             while (count[i]-- > 0) {
@@ -518,13 +531,13 @@ class Solution:
         min_val = min(nums)
         max_val = max(nums)
 
-        # The problem bounds limit the count array to at most 100001 entries.
-        # Offset values by min_val so negative numbers map to nonnegative indices.
+        # The allowed range from -50000 to 50000 needs at most 100001 counters.
+        # Subtract min_val so even the smallest negative number gets index zero.
         count = [0] * (max_val - min_val + 1)
         for num in nums:
             count[num - min_val] += 1
 
-        # Rebuild integer values in order; equal-key record identities are not retained.
+        # Write each number as often as it occurred, starting with the smallest.
         index = 0
         for i, cnt in enumerate(count):
             for _ in range(cnt):
@@ -573,7 +586,7 @@ class Solution {
             return nums;
         }
         
-        // Sort nonnegative values separately from the magnitudes of negative values.
+        // Sort negative and nonnegative numbers in separate groups.
         List<Integer> positive = new ArrayList<>();
         List<Integer> negative = new ArrayList<>();
         
@@ -581,7 +594,7 @@ class Solution {
             if (num >= 0) {
                 positive.add(num);
             } else {
-                // Negation is safe under the problem's [-50000, 50000] bounds.
+                // All inputs are at least -50000, so changing the sign fits in an int.
                 negative.add(-num);
             }
         }
@@ -591,7 +604,7 @@ class Solution {
         }
         if (!negative.isEmpty()) {
             radixSort(negative);
-            // Larger magnitudes must come first when restored to negative values.
+            // Reverse the absolute values because -10 comes before -2.
             Collections.reverse(negative);
         }
         
@@ -612,8 +625,8 @@ class Solution {
         
         int max = Collections.max(list);
         
-        // Process decimal digits from least to most significant using stable passes.
-        // The problem's magnitude bound of 50000 keeps exp multiplication within int range.
+        // Sort by the ones digit first, then the tens digit and so on.
+        // Since the largest absolute value is 50000, multiplying exp by ten stays within int range.
         for (int exp = 1; max / exp > 0; exp *= 10) {
             countingSortByDigit(list, exp);
         }
@@ -629,12 +642,12 @@ class Solution {
             count[digit]++;
         }
         
-        // Prefix sums give each digit's exclusive end position in the output array.
+        // Add up the counts so each digit points one slot past its last output position.
         for (int i = 1; i < 10; i++) {
             count[i] += count[i - 1];
         }
         
-        // Fill from right to left to preserve the order established by earlier digit passes.
+        // Work backward to keep numbers with the same digit in their previous order.
         for (int i = n - 1; i >= 0; i--) {
             int num = list.get(i);
             int digit = (num / exp) % 10;
@@ -655,16 +668,16 @@ class Solution:
         if len(nums) <= 1:
             return nums
 
-        # Sort nonnegative values separately from the magnitudes of negative values.
+        # Sort negative and nonnegative numbers in separate groups.
         positive = [n for n in nums if n >= 0]
-        # Use magnitudes so the digit sorter only handles nonnegative values.
+        # Remove the signs so the digit sorter only sees nonnegative values.
         negative = [-n for n in nums if n < 0]
 
         if positive:
             self._radix_sort(positive)
         if negative:
             self._radix_sort(negative)
-            # Reverse magnitudes so restoring their signs produces ascending negative values.
+            # Reverse the absolute values because -10 comes before -2.
             negative.reverse()
 
         # Restore negative signs, then append the sorted nonnegative values.
@@ -682,6 +695,7 @@ class Solution:
         if not lst:
             return
         max_val = max(lst)
+        # Start with the ones digit and move one place to the left on each pass.
         exp = 1
         while max_val // exp > 0:
             self._counting_sort_by_digit(lst, exp)
@@ -696,11 +710,11 @@ class Solution:
             digit = (num // exp) % 10
             count[digit] += 1
 
-        # Prefix sums give each digit's exclusive end position in the output array.
+        # Add up the counts so each digit points one slot past its last output position.
         for i in range(1, 10):
             count[i] += count[i - 1]
 
-        # Fill from right to left to preserve the order established by earlier digit passes.
+        # Work backward to keep numbers with the same digit in their previous order.
         for i in range(n - 1, -1, -1):
             digit = (lst[i] // exp) % 10
             output[count[digit] - 1] = lst[i]
@@ -782,22 +796,24 @@ Start
 **Wrong:** Always choosing first or last element
 
 ```java
-// An endpoint pivot can cause quadratic time on sorted input with simple two-way partitioning.
+// With sorted input, choosing the last value can leave almost the whole range to sort again.
 int pivot = nums[right];
 ```
 ```python
-# An endpoint pivot can cause quadratic time on sorted input with simple two-way partitioning.
+# With sorted input, choosing the last value can leave almost the whole range to sort again.
 pivot = nums[right]
 ```
 
 **Alternative:** Choose a random pivot value from the active subarray. This reduces dependence on input order, but does not guarantee worst-case O(n log n). The complete solution above also uses three-way partitioning for duplicates.
 
 ```java
+// Add one because nextInt excludes its upper bound.
 int pivotIndex = java.util.concurrent.ThreadLocalRandom.current().nextInt(left, right + 1);
 int pivot = nums[pivotIndex];
 ```
 ```python
 import random
+# Add one because randrange excludes its upper bound.
 pivot_index = random.randrange(left, right + 1)
 pivot = nums[pivot_index]
 ```
@@ -831,12 +847,12 @@ temp = [0] * len(nums)
 **Wrong:** Incorrect child indices (1-indexed formula)
 
 ```java
-// These child-index formulas assume a one-based heap; nums uses zero-based indices.
+// These formulas assume the root is at index 1, but nums starts at index 0.
 int left = i * 2;
 int right = i * 2 + 1;
 ```
 ```python
-# These child-index formulas assume a one-based heap; nums uses zero-based indices.
+# These formulas assume the root is at index 1, but nums starts at index 0.
 left = i * 2
 right = i * 2 + 1
 ```
@@ -870,7 +886,7 @@ int mid = (left + right) / 2;
 int mid = left + (right - left) / 2;
 ```
 ```python
-# Python integers do not overflow; this form matches the Java index calculation.
+# Python integers can grow as needed, so this formula simply matches the Java version.
 mid = left + (right - left) // 2
 ```
 
@@ -881,30 +897,30 @@ mid = left + (right - left) // 2
 ### Test Cases
 
 ```java
-// Case 1: Unsorted values.
+// Start with values in no particular order.
 [5, 2, 3, 1, 8, 7, 6, 4]
 
-// Case 2: Ascending values.
+// Check an array that is already sorted.
 [1, 2, 3, 4, 5, 6, 7, 8]
 
-// Case 3: Descending values.
+// Try the same values in reverse order.
 [8, 7, 6, 5, 4, 3, 2, 1]
 
-// Case 4: Many duplicate values.
+// Check that repeated values keep their original counts.
 [5, 5, 5, 1, 1, 1, 3, 3]
 ```
 
 ```python
-# Case 1: Unsorted values.
+# Start with values in no particular order.
 [5, 2, 3, 1, 8, 7, 6, 4]
 
-# Case 2: Ascending values.
+# Check an array that is already sorted.
 [1, 2, 3, 4, 5, 6, 7, 8]
 
-# Case 3: Descending values.
+# Try the same values in reverse order.
 [8, 7, 6, 5, 4, 3, 2, 1]
 
-# Case 4: Many duplicate values.
+# Check that repeated values keep their original counts.
 [5, 5, 5, 1, 1, 1, 3, 3]
 ```
 

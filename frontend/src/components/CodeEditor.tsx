@@ -5,6 +5,7 @@ import '../services/monacoSetup';
 import type { editor } from 'monaco-editor';
 import { Language, CompilationError } from '../types';
 
+// The workspace owns the drafts and tells the editor which problem and language to display.
 interface CodeEditorProps {
     problemId: string;
     code: string;
@@ -21,7 +22,7 @@ const LANGUAGE_LABELS: Record<Language, string> = {
     python3: 'Python3',
 };
 
-// Update diagnostic markers when the page supplies a new Run or Submit result.
+// Show the draft for the selected language and highlight errors from Run or Submit.
 const CodeEditor: FC<CodeEditorProps> = ({
     problemId,
     code,
@@ -37,23 +38,28 @@ const CodeEditor: FC<CodeEditorProps> = ({
     const MIN_FONT_SIZE = 12;
     const MAX_FONT_SIZE = 24;
 
+    // An empty string is a valid edit when the user clears the file.
     const handleEditorChange = (value: string | undefined) => {
         if (value !== undefined) onChange(value);
     };
 
+    // Use the latest font size so quick clicks add up without exceeding the maximum.
     const increaseFontSize = () => {
         setFontSize(prev => Math.min(prev + 1, MAX_FONT_SIZE));
     };
 
+    // Keep text readable by stopping at the minimum size, even after rapid clicks.
     const decreaseFontSize = () => {
         setFontSize(prev => Math.max(prev - 1, MIN_FONT_SIZE));
     };
 
+    // Give each problem and language a separate Monaco model to preserve its undo history.
     const modelPath = `justcode:///${encodeURIComponent(problemId)}/${selectedLanguage === 'java' ? 'Solution.java' : 'solution.py'}`;
 
     useEffect(() => {
         if (!instance) return;
         const { editor: mountedEditor, monaco } = instance;
+        // Show markers only for lines in the current solution file, since generated files can also fail.
         const updateMarkers = () => {
             const model = mountedEditor.getModel();
             if (!model) return;
@@ -62,6 +68,7 @@ const CodeEditor: FC<CodeEditorProps> = ({
                 error.file.replace(/\\/g, '/').split('/').pop() === sourceFile
                 && error.line >= 1 && error.line <= model.getLineCount()
             ).map(error => {
+                // Keep the highlight inside the line even if the compiler points beyond its end.
                 const maxColumn = model.getLineMaxColumn(error.line);
                 return {
                     severity: error.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
@@ -85,7 +92,7 @@ const CodeEditor: FC<CodeEditorProps> = ({
 
     useEffect(() => {
         if (!instance) return;
-        // Keep models while switching languages, then release this problem's models on navigation.
+        // Keep both models during language changes and release them when leaving this problem.
         return () => {
             for (const language of ['java', 'python3'] as const) {
                 const path = `justcode:///${encodeURIComponent(problemId)}/${language === 'java' ? 'Solution.java' : 'solution.py'}`;

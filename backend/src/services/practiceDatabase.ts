@@ -7,19 +7,24 @@ import { RequestError } from '../requestValidation';
 import { ActivityQueries } from './activityQueries';
 import { databasePath, migratePractice } from './practiceSchema';
 
+// A submission keeps the same ID across retries so one attempt creates only one record.
 export interface IdentifiedSubmit extends SubmitRequest { submissionId: string }
+// The progress table holds the problem status and language choice, while drafts hold the code.
 type ProgressRow = Pick<ProblemProgress, 'selectedLanguage' | 'status' | 'lastUpdated'> & { problemId: string };
 
+// Keep drafts and submissions in SQLite so the judge can save a verdict and update progress together.
 export class PracticeDatabase {
     readonly activity: ActivityQueries;
 
+    // Use the main connection for queries and keep the second connection open to hold the server lock.
     private constructor(private readonly db: Database.Database, private readonly owner: Database.Database) {
         this.activity = new ActivityQueries(db);
     }
 
+    // Take a separate file lock before migration so only one server can recover unfinished work.
     static async open(root: string): Promise<PracticeDatabase> {
-        // A second server must not mark the first server's live submissions interrupted.
-        // SQLite releases this separate file lock even when the process is killed.
+        // A second server could otherwise mark the first server's active submissions as interrupted.
+        // The lock is released automatically if the server crashes.
         const owner = new Database(await databasePath(root, 'backend.lock.sqlite'), { timeout: 0 });
         let db: Database.Database | undefined;
         try {
@@ -37,18 +42,22 @@ export class PracticeDatabase {
         }
     }
 
+    // Close the practice database before releasing the lock to another server.
     close(): void { this.db.close(); this.owner.close(); }
 
+    // On startup, mark submissions left running by the previous server as interrupted.
     interruptUnfinished(): void {
         this.db.prepare(`UPDATE submissions SET state='interrupted', finishedAt=?, error='Backend stopped during submission'
             WHERE state='running'`).run(new Date().toISOString());
     }
 
+    // Read just the problem IDs and statuses for the list page.
     statuses(): Record<string, ProblemProgress['status']> {
         const rows = this.db.prepare('SELECT problemId, status FROM progress').raw().all() as [string, ProblemProgress['status']][];
         return Object.fromEntries(rows);
     }
 
+    // Combine drafts and accepted submissions for one problem or the entire catalog.
     progress(problemId?: string): Record<string, ProblemProgress> {
         const where = problemId === undefined ? '' : ' WHERE problemId=?';
         const ids = problemId === undefined ? [] : [problemId];
@@ -59,11 +68,13 @@ export class PracticeDatabase {
             problemId: string; language: Language; code: string;
         }>;
         for (const draft of drafts) entries[draft.problemId].code[draft.language] = draft.code;
+        // Keep imported solve IDs and use the row number to break ties between equal timestamps.
         const records = this.db.prepare(`SELECT problemId, COALESCE(legacyId,id) AS id, finishedAt AS solvedAt, language,
             durationMs, submitDurationMs, passedTestcases, totalTestcases FROM submissions WHERE verdict='AC'
             ${problemId === undefined ? '' : 'AND problemId=?'} ORDER BY finishedAt, rowid`).iterate(...ids) as Iterable<
                 Omit<SolveRecord, 'durationMs' | 'submitDurationMs'> & { problemId: string; durationMs: number | null; submitDurationMs: number | null }
             >;
+        // Leave missing times out of the response so older records do not appear to have taken zero time.
         for (const { problemId: id, durationMs, submitDurationMs, ...record } of records) {
             (entries[id].solveRecords ??= []).push({ ...record, ...(durationMs !== null && { durationMs }),
                 ...(submitDurationMs !== null && { submitDurationMs }) });
@@ -71,6 +82,7 @@ export class PracticeDatabase {
         return entries;
     }
 
+    // Save the selected language with its drafts without undoing a previous attempt or solve.
     saveDrafts(problemId: string, progress: ProblemProgress): void {
         this.db.transaction(() => {
             this.db.prepare(`INSERT INTO progress(problemId,selectedLanguage,status,lastUpdated) VALUES (?,?,?,?)
@@ -83,6 +95,7 @@ export class PracticeDatabase {
         })();
     }
 
+    // Reuse a submission ID only when the problem, language and code match the original request.
     replay(request: IdentifiedSubmit): SubmissionDetail | undefined {
         const stored = this.activity.detail(request.submissionId);
         if (stored && (stored.source !== 'submit' || stored.problemId !== request.problemId ||
@@ -92,6 +105,7 @@ export class PracticeDatabase {
         return stored;
     }
 
+    // Record the attempt and its code together before the judge starts.
     begin(request: IdentifiedSubmit): void {
         const at = new Date().toISOString();
         this.db.transaction(() => {
@@ -103,6 +117,7 @@ export class PracticeDatabase {
         })();
     }
 
+    // Save the verdict and mark accepted problems as solved in a single transaction.
     complete(request: IdentifiedSubmit, result: Judgement, judgeDurationMs: number): void {
         const at = new Date().toISOString();
         this.db.transaction(() => {
@@ -114,11 +129,13 @@ export class PracticeDatabase {
         })();
     }
 
+    // Record a judge failure only while the submission is still running.
     fail(id: string, message: string): void {
         this.db.prepare(`UPDATE submissions SET state='error', finishedAt=?, error=?
             WHERE id=? AND state='running'`).run(new Date().toISOString(), message, id);
     }
 
+    // Keep the first browser measurement for each field so a retry cannot overwrite it.
     timing(id: string, submitMs: number, attemptMs?: number): void {
         const updated = this.db.prepare(`UPDATE submissions SET submitDurationMs=COALESCE(submitDurationMs,?),
             durationMs=COALESCE(durationMs,?) WHERE id=? AND source='submit' AND state='completed'`).run(submitMs, attemptMs ?? null, id);
@@ -128,14 +145,17 @@ export class PracticeDatabase {
         }
     }
 
+    // List unfinished deletions so startup can resume them after a crash.
     pendingDeletes(): { problemId: string; token: string }[] {
         return this.db.prepare('SELECT problemId, token FROM deletions').all() as { problemId: string; token: string }[];
     }
 
+    // A saved token identifies the temporary directory for an unfinished deletion.
     deletionToken(id: string): string | undefined {
         return this.db.prepare('SELECT token FROM deletions WHERE problemId=?').pluck().get(id) as string | undefined;
     }
 
+    // Reject deletion while a submission is running so the judge can still save its result.
     beginDeletion(id: string): string {
         if (this.db.prepare("SELECT 1 FROM submissions WHERE problemId=? AND state='running'").get(id)) {
             throw new RequestError('A submission for this problem is still running', 409);
@@ -146,9 +166,10 @@ export class PracticeDatabase {
     }
 
     deleteProgress(id: string): void {
-        // One statement cascades to the corresponding drafts and submissions.
+        // SQLite also removes the linked drafts and submissions when it deletes the progress row.
         this.db.prepare('DELETE FROM progress WHERE problemId=?').run(id);
     }
 
+    // Clear the recovery record only after the files and practice data are gone.
     finishDeletion(id: string): void { this.db.prepare('DELETE FROM deletions WHERE problemId=?').run(id); }
 }

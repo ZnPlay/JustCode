@@ -1,12 +1,16 @@
+// Use the same language IDs in templates, saved drafts and execution requests.
 export type Language = 'java' | 'python3';
 
+// Each parameter maps a named input to the type the solution expects.
 export interface ParamInfo {
     name: string;
-    // Metadata type label used by the runner's explicit type mapping.
+    // The runner uses this label to convert the input before calling the solution.
     // Custom structures such as ListNode and TreeNode are not supported by the Java runner.
     type: string;
 }
 
+// Metadata stores signature text for each supported language.
+// The runner uses separate fields for the method name, parameters and return type.
 export interface ProblemMetadata {
     id: string;
     title: string;
@@ -26,11 +30,13 @@ export interface ProblemMetadata {
     returnType?: string;
 }
 
+// Pair the named arguments with the expected return value.
 export interface Testcase {
     input: Record<string, unknown>;
     output: unknown;
 }
 
+// The server loads hidden tests for Submit and leaves them out of the problem page.
 export interface Problem {
     metadata: ProblemMetadata;
     templates: Record<Language, string>;
@@ -39,30 +45,34 @@ export interface Problem {
     editorial?: string;
 }
 
+// Monaco uses the file and position to show where compilation failed.
 export interface CompilationError {
-    // Source basename, which may also identify a generated runner file.
+    // The file name may refer to the solution or the generated runner.
     file: string;
-    // One-based source line reported by syntax checking or compilation.
+    // The first line of the source file is line 1.
     line: number;
-    // One-based column; current parsers use 1 when no column is extracted.
+    // Use column 1 if the parser cannot locate the exact column.
     column: number;
     message: string;
     severity: 'error' | 'warning';
 }
 
+// Run and Submit share a verdict format even when compilation fails before any tests run.
 export interface ExecutionResult {
     status: 'AC' | 'WA' | 'CE' | 'RE' | 'TLE';
     message?: string;
     testcaseResults: TestcaseResult[];
     totalTestcases?: number;
     passedTestcases?: number;
-    // Structured source locations for Monaco diagnostics.
+    // Send source locations so the editor can highlight each error.
     compilationErrors?: CompilationError[];
-    // Visible testcase stdout, grouped under [Testcase n] headers and capped in bytes.
-    // Hidden stdout is omitted; missing result markers leave the captured stdout as debug text.
+    // Group debug text by visible case under [Testcase n] and cap the total size in bytes.
+    // If the result markers are missing, use only the captured standard output as debug text.
+    // Omit debug output from hidden tests.
     debugOutput?: string;
 }
 
+// A hidden failure includes only the case number, status and elapsed time.
 export interface TestcaseResult {
     index: number;
     status: 'Passed' | 'Failed' | 'Error' | 'Timeout';
@@ -73,6 +83,7 @@ export interface TestcaseResult {
     executionTime?: number;
 }
 
+// Run uses either the visible examples or one input supplied by the user.
 export interface RunRequest {
     problemId: string;
     code: string;
@@ -81,16 +92,19 @@ export interface RunRequest {
     customInput?: string;
 }
 
+// Submit uses the tests stored on the server and records the attempt.
 export interface SubmitRequest {
     problemId: string;
     code: string;
     language: Language;
 }
 
+// Use append to keep existing tests or replace to discard them.
 export type HiddenTestcaseImportMode = 'append' | 'replace';
-// content carries pasted or uploaded JSON text; projectPath is resolved inside the project.
+// Choose between JSON sent as text and a file path inside the project.
 export type HiddenTestcaseSourceType = 'content' | 'projectPath';
 
+// The selected source determines which field supplies the hidden tests.
 export interface HiddenTestcaseImportRequest {
     sourceType: HiddenTestcaseSourceType;
     content?: string;
@@ -98,39 +112,40 @@ export interface HiddenTestcaseImportRequest {
     mode: HiddenTestcaseImportMode;
 }
 
+// Report how many cases arrived and how many are now stored.
 export interface HiddenTestcaseImportResponse {
     success: true;
     added: number;
-    // Number of hidden testcases after the append or replace operation.
+    // The total includes earlier tests when the user chose append.
     totalHidden: number;
     mode: HiddenTestcaseImportMode;
 }
 
-// none means no attempt; attempted means edited; solved records an accepted Submit.
+// Editing or submitting starts an attempt, and an accepted submission marks the problem as solved.
 export type ProblemStatus = 'none' | 'attempted' | 'solved';
 
-// Persisted timing and result summary for one accepted submission; it does not contain source code.
+// Summarize an accepted submission without copying its source code into progress data.
 export interface SolveRecord {
     id: string;
-    // UTC completion time; imported records retain the historical acceptance instant.
+    // Keep the original acceptance time in UTC when importing an older record.
     solvedAt: string;
-    // Wall-clock time for this attempt, including idle and submission time.
+    // The full attempt includes idle time and the wait for the submission result.
     durationMs?: number;
-    // Browser request duration, including compilation, test execution, and request overhead.
-    // Optional because older progress files did not record this measurement.
+    // The browser times the entire request, including compilation, tests and network delays.
+    // Older progress files may lack this measurement.
     submitDurationMs?: number;
     language: Language;
     passedTestcases: number;
     totalTestcases: number;
 }
 
-// Progress view combining SQLite drafts, state, and read-only accepted submission summaries.
+// Combine the saved drafts and problem status with a read-only summary of accepted submissions.
 export interface ProblemProgress {
     status: ProblemStatus;
     // Keep separate drafts for each language so switching languages preserves the other draft.
     code: Record<string, string>;
     selectedLanguage: Language;
     solveRecords?: SolveRecord[];
-    // ISO timestamp assigned by the API when it validates a save request.
+    // The API records the save time in ISO format when it validates the request.
     lastUpdated: string;
 }

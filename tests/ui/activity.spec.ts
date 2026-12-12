@@ -9,12 +9,14 @@ test('submit through the real judge, inspect both code snapshots and filter dail
     await page.goto('/problems/activity-sum');
     await expect(page.locator('.monaco-editor')).toBeVisible();
     const submit = page.getByRole('button', { name: 'Submit', exact: true });
+    // Try the incorrect code with both buttons to check that only Submit creates a history entry.
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(page.getByText('Wrong Answer', { exact: true })).toBeVisible();
     await submit.click();
     await expect(page.getByText('Wrong Answer', { exact: true })).toBeVisible();
     await expect(submit).toBeEnabled();
     const correct = 'class Solution:\n    def sum(self, a, b):\n        return a + b';
+    // Replace the editor text so the second submission fixes the subtraction in the starter code.
     await page.evaluate(async source => {
         const modulePath = '/src/services/monacoSetup.ts';
         const { monaco } = await import(/* @vite-ignore */ modulePath);
@@ -33,9 +35,11 @@ test('submit through the real judge, inspect both code snapshots and filter dail
     await expect(page.getByRole('table', { name: 'Daily practice' }).locator('tbody td')).toHaveText(['2', '1', '1', '1']);
     await page.screenshot({ path: info.outputPath('activity.png') });
 
+    // The two entries must keep different versions of the code even after the editor changes.
     await table.getByRole('row').filter({ hasText: 'Accepted' }).getByRole('button').click();
     const dialog = page.getByRole('dialog', { name: 'Submission details' });
     await expect(dialog.locator('.submission-code')).toHaveText(correct);
+    // The number 104321 appears only in the hidden input prepared by the test server.
     await expect(dialog).not.toContainText('104321');
     await dialog.getByRole('button', { name: 'Copy code' }).click();
     await expect(dialog.getByRole('button', { name: 'Copied code' })).toBeVisible();
@@ -45,6 +49,7 @@ test('submit through the real judge, inspect both code snapshots and filter dail
     await expect(dialog.locator('.submission-code')).toContainText('return a - b');
     await dialog.getByRole('button', { name: 'Close' }).click();
 
+    // Selecting Java hides both Python submissions and lets us check the filter after a reload.
     await page.getByLabel('Language').selectOption('java');
     await page.getByRole('button', { name: 'Apply filters' }).click();
     await expect(page.getByText('No submissions match this view.')).toBeVisible();
@@ -61,6 +66,7 @@ test('submit through the real judge, inspect both code snapshots and filter dail
 });
 
 test('Activity retries failed queries and pages through historical submissions', async ({ page }) => {
+    // Report 51 results with a page size of 50 to make a second page available.
     await page.route('**/api/stats/daily?**', route => route.fulfill({ json: { days: [], totals: { submissions: 51, accepted: 51,
         practicedProblems: 1, solvedProblems: 1 }, hasLegacy: true } }));
     let fail = true;
@@ -71,6 +77,7 @@ test('Activity retries failed queries and pages through historical submissions',
             submittedAt: '2024-11-03T05:00:00Z', verdict: 'AC', passedTestcases: 1, totalTestcases: 1 };
         return route.fulfill({ json: { items: [item], total: 51, page: n, limit: 50 } });
     });
+    // Old records can have a verdict even when no source code was saved.
     await page.route('**/api/submissions/legacy', route => route.fulfill({ json: { id: 'legacy', problemId: 'old-problem',
         language: 'java', submittedAt: '2024-11-03T05:00:00Z', state: 'completed', verdict: 'AC', passedTestcases: 1, totalTestcases: 1,
         code: null, source: 'legacy', result: null, submitDurationMs: null, durationMs: 100, judgeDurationMs: null } }));

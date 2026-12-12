@@ -43,6 +43,7 @@ JustCode 讓你在自己的電腦上練習 Java 和 Python。打開瀏覽器就�
 ```python
 class Solution:
     def sum(self, num1: int, num2: int) -> int:
+        # Return the sum so the judge can compare it with the expected answer.
         return num1 + num2
 ```
 
@@ -51,6 +52,7 @@ class Solution:
 ```java
 class Solution {
     public int sum(int num1, int num2) {
+        // Return the sum so the judge can compare it with the expected answer.
         return num1 + num2;
     }
 }

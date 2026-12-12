@@ -4,12 +4,12 @@ import ModalDialog from '../components/ModalDialog';
 import { getApiErrorMessage, problemsApi } from '../services/apiClient';
 import { ProblemMetadata, ProblemProgress } from '../types';
 
-// Hide deletion controls for bundled problems; the backend enforces the same protected IDs.
+// Hide Delete for the built-in problems that the backend protects.
 const PROTECTED_PROBLEMS = new Set(['sort-array', 'add-two-integers']);
 
 const STATUS_LABELS = { none: 'Not started', attempted: 'Attempted', solved: 'Solved' };
 
-// Let the browser fetch and parse the renderer without evaluating it on the list.
+// Preload the description code on hover or focus so the next page can open faster.
 function preloadDescription() {
     const url = document.querySelector<HTMLMetaElement>('meta[name="description-module"]')?.content;
     if (!url || document.getElementById('description-prefetch')) return;
@@ -21,6 +21,7 @@ function preloadDescription() {
     document.head.appendChild(link);
 }
 
+// Show practice status alongside each problem and let users manage imported problems.
 const ProblemList: FC = () => {
     const [problems, setProblems] = useState<ProblemMetadata[]>([]);
     const [progress, setProgress] = useState<Record<string, ProblemProgress['status']>>({});
@@ -44,6 +45,7 @@ const ProblemList: FC = () => {
         const controller = new AbortController();
         setLoading(true);
         setError(null);
+        // Load problems and statuses together, then ignore responses from a canceled request.
         const load = async () => {
             try {
                 const [data, progressData] = await Promise.all([
@@ -68,15 +70,18 @@ const ProblemList: FC = () => {
         };
     }, [loadRevision]);
 
+    // Keep the dialog open until the import finishes so users can see the outcome.
     const closeImportModal = () => {
         if (importBusyRef.current) return;
         setShowImportModal(false);
     };
 
+    // Let a click anywhere on the row open the same page as its title link.
     const handleProblemClick = (problemId: string) => {
         navigate(`/problems/${problemId}`);
     };
 
+    // Keep list refresh errors separate from import errors so users can retry just the refresh.
     const refreshProblems = async () => {
         setRefreshing(true);
         try {
@@ -92,6 +97,7 @@ const ProblemList: FC = () => {
         }
     };
 
+    // The Enter key and the Import button share a guard against duplicate requests.
     const handleImport = async () => {
         if (!importUrl.trim() || importBusyRef.current || refreshing) return;
         importBusyRef.current = true;
@@ -111,10 +117,11 @@ const ProblemList: FC = () => {
             importBusyRef.current = false;
             if (mountedRef.current) setImporting(false);
         }
-        // Refresh is independently retryable and never repeats a successful POST.
+        // Refresh the list only after the server confirms the import.
         await refreshProblems();
     };
 
+    // Stop the row click from opening the workspace while the user confirms deletion.
     const handleDelete = async (e: React.MouseEvent, problemId: string, title: string) => {
         e.stopPropagation();
         if (deleting.has(problemId)) return;
@@ -178,7 +185,7 @@ const ProblemList: FC = () => {
                 </div>
             )}
             <div className="problem-table">
-                {/* Explicit roles retain table navigation when narrow layouts display rows as cards. */}
+                {/* Explicit roles help screen readers recognize the table when narrow screens show rows as cards. */}
                 <table role="table" aria-label="Problems">
                     <thead role="rowgroup">
                         <tr role="row">

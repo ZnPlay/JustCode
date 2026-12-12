@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import fs from 'node:fs/promises';
 
+// Use one small problem with separate Java and Python drafts for the browser tests.
 const metadata = {
     id: 'add-two-integers', title: 'Add Two Integers', difficulty: 'Easy', tags: ['Math'],
     description: 'Add two integers. A `number` example.',
@@ -15,6 +16,7 @@ const problem = {
 };
 const accepted = { status: 'AC', message: 'All tests passed', testcaseResults: [], passedTestcases: 1, totalTestcases: 1 };
 
+// Simulate API responses and collect each draft the browser sends for saving.
 async function setup(page: Page) {
     const saves: any[] = [];
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ body: '', contentType: 'text/css' }));
@@ -33,19 +35,21 @@ async function setup(page: Page) {
     return saves;
 }
 
+// Wait for the editor and the Run button so tests can start interacting immediately.
 async function openWorkspace(page: Page) {
     await page.goto('/problems/add-two-integers');
     await expect(page.locator('.monaco-editor')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
 }
 
+// Use the Monaco instance loaded by the page to edit code and inspect compiler markers.
 async function monacoAction(page: Page, action: 'edit' | 'undo' | 'redo' | 'value' | 'markers' | 'models', text?: string): Promise<any> {
     return page.evaluate(async ({ action, text }) => {
-        // Exercise the real bundled editor; API responses alone are mocked.
         const modulePath = '/src/services/monacoSetup.ts';
         const { monaco } = await import(/* @vite-ignore */ modulePath);
         const editor = monaco.editor.getEditors()[0];
         if (action === 'edit') {
+            // Keep the replacement separate from earlier edits so a single undo restores the previous text.
             editor.pushUndoStop();
             editor.executeEdits('ui-test', [{ range: editor.getModel().getFullModelRange(), text }]);
             editor.pushUndoStop();
@@ -56,6 +60,7 @@ async function monacoAction(page: Page, action: 'edit' | 'undo' | 'redo' | 'valu
     }, { action, text });
 }
 
+// Pause a request until the test chooses a response or simulates a lost connection.
 function deferredRoute() {
     let resolve!: () => void;
     const ready = new Promise<void>(res => { resolve = res; });
@@ -65,6 +70,7 @@ function deferredRoute() {
 
 test('keyboard links enter bundled problems; delete keeps the list route', async ({ page }) => {
     await setup(page);
+    // An imported problem adds a Delete button alongside the protected example.
     const imported = { ...metadata, id: 'imported', title: 'Imported Problem' };
     await page.route('**/api/problems', route => route.fulfill({ json: [metadata, imported] }));
     let deleted = 0;
@@ -86,6 +92,7 @@ test('keyboard links enter bundled problems; delete keeps the list route', async
 
 test('the list defers the description and editing preserves the selected editorial example', async ({ page }) => {
     const saves = await setup(page);
+    // Watch the module request to distinguish loading the problem list from preparing its description.
     let requestedDescription = false;
     page.on('request', request => {
         if (new URL(request.url()).pathname.endsWith('/ProblemDescription.tsx')) requestedDescription = true;
@@ -105,6 +112,7 @@ test('the list defers the description and editing preserves the selected editori
     expect(requestedDescription).toBe(true);
     const python = page.getByRole('button', { name: 'Python3', exact: true });
     await python.click();
+    // Saving a Java edit must leave the Python example selected in the guide.
     const draft = 'class Solution { /* working */ }';
     await monacoAction(page, 'edit', draft);
     await expect.poll(() => saves.at(-1)?.code.java).toBe(draft);
@@ -116,6 +124,7 @@ test('the list defers the description and editing preserves the selected editori
 
 test('direct navigation keeps editing available during description loading and recovers after a failed download', async ({ page }) => {
     await setup(page);
+    // Control the description download and both saves separately to reproduce a failed reload.
     const download = deferredRoute();
     const first = deferredRoute();
     const latest = deferredRoute();
@@ -144,6 +153,7 @@ test('direct navigation keeps editing available during description loading and r
     const reload = page.getByRole('button', { name: 'Reload page' });
     await reload.click();
     await expect(page.getByRole('button', { name: 'Saving changes...' })).toBeDisabled();
+    // Edit again during the first save so reloading also has to wait for the newer draft.
     const draft = 'class Solution { /* latest edit */ }';
     await monacoAction(page, 'edit', draft);
     await first.succeed({});
@@ -172,6 +182,7 @@ test('reloading waits for drafts from previous routes and stays on the page afte
     await expect(page.locator('.monaco-editor')).toBeVisible();
     const draft = 'class Solution { /* other pending draft */ }';
     await monacoAction(page, 'edit', draft);
+    // Go back two steps while the draft still needs saving to reach the broken description.
     await page.evaluate(() => window.history.go(-2));
     await page.waitForURL('**/problems/second');
     await pending.ready;
@@ -190,6 +201,7 @@ test('mobile problem cards retain column names and readable practice status', as
     await setup(page);
     await page.goto('/problems');
     const list = page.getByRole('table', { name: 'Problems' });
+    // Check the accessible table labels even when the rows look like cards.
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 800 });
         await expect(list.getByRole('columnheader')).toHaveText(['Status', 'Title', 'Difficulty', 'Tags']);
@@ -201,6 +213,7 @@ test('successful import with failed refresh retries GET without a second POST', 
     await setup(page);
     let gets = 0, posts = 0;
     const imported = { ...metadata, id: 'imported', title: 'Imported Problem' };
+    // Fail only the first refresh after the import so the next list request can reveal the saved problem.
     await page.route('**/api/problems', route => {
         gets++;
         return gets === 2 ? route.fulfill({ status: 500, json: { error: 'Refresh failed' } })
@@ -228,6 +241,7 @@ test('dialogs contain focus, restore it, block busy Escape, and keyboard file se
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'Import from LeetCode' });
     await expect(page.getByLabel('LeetCode problem URL')).toBeFocused();
+    // Tab through the dialog in both directions to catch focus escaping to the page behind it.
     for (let i = 0; i < 16; i++) {
         await page.keyboard.press(i < 8 ? 'Tab' : 'Shift+Tab');
         expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
@@ -241,7 +255,7 @@ test('dialogs contain focus, restore it, block busy Escape, and keyboard file se
     await page.getByRole('button', { name: 'Custom Input' }).focus();
     await page.keyboard.press('Tab');
     await expect(hiddenTrigger).toBeFocused();
-    // Arm Chromium's file chooser interception before opening the dialog.
+    // Start listening before opening the dialog so the test cannot miss the file picker.
     const chooserPromise = page.waitForEvent('filechooser');
     await hiddenTrigger.click();
     const hiddenDialog = page.getByRole('dialog', { name: 'Add Hidden Tests' });
@@ -252,11 +266,12 @@ test('dialogs contain focus, restore it, block busy Escape, and keyboard file se
     await expect(page.getByLabel('Hidden testcase JSON')).toBeHidden();
     await page.getByRole('button', { name: 'Paste JSON' }).click();
     await expect(page.getByRole('button', { name: 'Paste JSON' })).toHaveAttribute('aria-pressed', 'true');
+    // Dismissing the file picker must leave the surrounding dialog open.
     await hiddenDialog.getByLabel('Hidden testcase file').dispatchEvent('cancel', { bubbles: true, cancelable: false });
     await expect(hiddenDialog).toBeVisible();
     const chooseFile = hiddenDialog.getByRole('button', { name: 'Choose File' });
-    // focus() alone only waits for attachment. Confirm the newly selected pane
-    // is visible and its button actually owns focus before sending a keyboard action.
+    // The file button can exist before its panel becomes visible.
+    // Wait until the button has focus before pressing Enter.
     await expect(chooseFile).toBeVisible();
     await chooseFile.focus();
     await expect(chooseFile).toBeFocused();
@@ -265,6 +280,7 @@ test('dialogs contain focus, restore it, block busy Escape, and keyboard file se
     const contents = '[{"input":{"a":1,"b":2},"output":3}]';
     await chooser.setFiles({ name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(contents) });
     await expect(page.getByLabel('Hidden testcase JSON')).toHaveValue(contents);
+    // Pause the import so Escape can be tested both during the request and after it fails.
     const pending = deferredRoute();
     await page.route('**/hidden-testcases', pending.handle);
     await page.getByRole('button', { name: 'Import Hidden Tests' }).click();
@@ -278,6 +294,7 @@ test('dialogs contain focus, restore it, block busy Escape, and keyboard file se
     await expect(hiddenTrigger).toBeFocused();
 });
 
+// Delay the error until the test has had a chance to change the editor text or language.
 for (const change of ['code', 'language', 'none'] as const) {
     test(`HTTP errors only belong to unchanged buffers (${change}) and Run has one busy label`, async ({ page }) => {
         await setup(page);
@@ -306,6 +323,7 @@ test('Submit alone shows its busy state and a stale server error is ignored', as
     await pending.ready;
     await expect(page.getByRole('button', { name: 'Submitting...' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+    // A late server error refers to the submitted code, even if the user has already started a new draft.
     await monacoAction(page, 'edit', 'class Solution { /* edited during submit */ }');
     await pending.finish(500);
     await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeEnabled();
@@ -317,10 +335,12 @@ test('retry uses the same submission ID and an accepted response preserves edits
     const attempts: { code: string; submissionId: string }[] = [];
     const judge = deferredRoute();
     let finished = false;
+    // Drop the first response so the browser cannot tell whether the server received the submission.
     await page.route('**/api/submit', route => {
         attempts.push(route.request().postDataJSON());
         return attempts.length === 1 ? route.abort('failed') : judge.handle(route);
     });
+    // Return the older submitted code with the new solve record to catch an accidental draft overwrite.
     await page.route('**/api/progress/add-two-integers', route => {
         if (!finished || route.request().method() !== 'GET') return route.fallback();
         return route.fulfill({ json: { status: 'solved', selectedLanguage: 'java', code: { java: attempts[0].code },
@@ -339,6 +359,7 @@ test('retry uses the same submission ID and an accepted response preserves edits
     finished = true;
     await judge.succeed({ ...accepted, state: 'completed', submissionId: attempts[0].submissionId });
     await expect(submit).toBeEnabled();
+    // The accepted result belongs in history while the editor shows a newer draft.
     expect(await monacoAction(page, 'value')).toBe(edited);
     await expect(page.locator('.result-title')).toHaveCount(0);
     await page.getByRole('button', { name: /^Stats/ }).click();
@@ -357,6 +378,7 @@ test('network errors from an old language do not replace current results', async
     await expect(page.getByRole('button', { name: 'Running...' })).toBeVisible();
     await page.getByLabel('Language', { exact: true }).selectOption('python3');
     await pending.ready;
+    // Drop the connection after switching languages to exercise the network error path.
     await pending.abort();
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
     await expect(page.getByText('Network Error', { exact: true })).toHaveCount(0);
@@ -364,6 +386,7 @@ test('network errors from an old language do not replace current results', async
 
 test('generated diagnostics retain their origin without marking Solution; user diagnostics mark correctly', async ({ page }) => {
     await setup(page);
+    // Start with an error in the generated runner and then move it to each editable source file.
     let file = 'Runner.java';
     await page.route('**/api/run', route => route.fulfill({ json: {
         status: 'CE', message: 'Compilation failed', testcaseResults: [], totalTestcases: 1, passedTestcases: 0,
@@ -388,6 +411,7 @@ test('generated diagnostics retain their origin without marking Solution; user d
 test('Java and Python undo stacks, drafts, and models remain isolated', async ({ page }) => {
     const saves = await setup(page);
     await openWorkspace(page);
+    // Use distinct text in each language to detect edits crossing between undo histories or saved drafts.
     await monacoAction(page, 'edit', 'class Solution { /* JAVA */ }');
     await page.getByLabel('Language', { exact: true }).selectOption('python3');
     await monacoAction(page, 'undo');
@@ -406,6 +430,7 @@ test('Java and Python undo stacks, drafts, and models remain isolated', async ({
     await page.getByLabel('Language', { exact: true }).selectOption('python3');
     await expect.poll(() => saves.at(-1)?.code.python3).toContain('# PYTHON');
     expect(saves.every(save => !save.code.python3?.includes('JAVA') && !save.code.java?.includes('# PYTHON'))).toBe(true);
+    // Leave the workspace and check that Monaco releases both open documents.
     expect((await monacoAction(page, 'models')).length).toBe(2);
     await page.getByRole('link', { name: 'Problems', exact: true }).click();
     await expect.poll(async () => await monacoAction(page, 'models')).toEqual([]);
@@ -417,6 +442,7 @@ test('direct routes and back/forward navigation preserve pending saves per probl
     const stored: Record<string, any> = {};
     let releaseSave!: () => void;
     let saveStarted!: () => void;
+    // Hold the first write until Back has reopened the problem and started waiting for its draft.
     const pendingSave = new Promise<void>(resolve => { releaseSave = resolve; });
     const started = new Promise<void>(resolve => { saveStarted = resolve; });
     await page.route('**/api/problems', route => route.fulfill({ json: [metadata, second.metadata] }));
@@ -442,6 +468,7 @@ test('direct routes and back/forward navigation preserve pending saves per probl
     await page.goForward();
     await page.getByRole('link', { name: 'Second Problem', exact: true }).click();
     await expect(page.locator('.monaco-editor')).toBeVisible();
+    // The second problem should open with a clean editor while the first keeps its saved text.
     expect(await monacoAction(page, 'value')).toBe(second.templates.java);
     expect(await monacoAction(page, 'models')).toEqual(['justcode:/second/Solution.java']);
     await page.getByRole('link', { name: 'Problems', exact: true }).click();
@@ -465,8 +492,8 @@ test('a failed save survives route navigation and retries the latest draft', asy
     await monacoAction(page, 'edit', 'class Solution { /* KEEP UNSAVED */ }');
     await expect(page.getByRole('button', { name: 'Retry save' })).toBeVisible();
     await page.getByRole('link', { name: 'Problems', exact: true }).click();
-    // Wait for React to commit the list route; going back earlier can cancel
-    // that transition and keep the original workspace mounted without a retry.
+    // Wait for the list to appear before going back.
+    // Returning too early can keep the original editor open and skip the retry.
     await expect(page.getByRole('link', { name: 'Add Two Integers', exact: true })).toBeVisible();
     expect(stored).toBeNull();
     failing = false;
@@ -480,6 +507,7 @@ test('a failed save survives route navigation and retries the latest draft', asy
 
 test('lossless numbers remain distinct in results, custom input, and downloaded briefs', async ({ page }) => {
     await setup(page);
+    // Build the raw JSON as text so JavaScript cannot round the integers before the page reads them.
     const source = JSON.stringify(problem).replace('"output":3', '"output":9007199254740993').replace('"a":1', '"a":9007199254740993');
     await page.route('**/api/problems/add-two-integers', route => route.fulfill({ body: source, contentType: 'application/json' }));
     await page.route('**/api/run', route => route.fulfill({ body: '{"status":"WA","message":"Different integers","totalTestcases":1,"passedTestcases":0,"testcaseResults":[{"index":1,"status":"Failed","expected":9007199254740992,"actual":9007199254740993}]}', contentType: 'application/json' }));
@@ -501,6 +529,7 @@ test('lossless numbers remain distinct in results, custom input, and downloaded 
 
 test('imported explanation images and links render safely and remain in downloaded briefs', async ({ page }) => {
     await setup(page);
+    // Render links and images in the explanation while keeping the example input as plain text.
     const richProblem = {
         ...problem,
         metadata: {
@@ -530,6 +559,7 @@ test('header actions follow keyboard order and topic tags start collapsed', asyn
     const titleRow = header.locator('.problem-title-row');
     const download = titleRow.getByRole('button', { name: 'Download Description' });
     const history = titleRow.getByRole('link', { name: 'Submission history' });
+    // Start on Download and use only the keyboard to reach the history link and toggle the tags.
     await download.focus();
     await page.keyboard.press('Tab');
     await expect(history).toBeFocused();
@@ -563,6 +593,7 @@ test('desktop minimum and doubled interface zoom keep controls reachable; text c
         await page.getByLabel('Language', { exact: true }).focus();
         await expect(page.getByLabel('Language', { exact: true })).toBeInViewport();
     }
+    // Halve both dimensions to check the layout with less space even after the zoom setting is removed.
     await page.setViewportSize({ width: 600, height: 360 });
     await page.evaluate(() => { document.body.style.removeProperty('zoom'); });
     await expect(page.locator('.problem-title-text')).toHaveCSS('flex-basis', 'auto');
@@ -571,10 +602,12 @@ test('desktop minimum and doubled interface zoom keep controls reachable; text c
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeInViewport();
     const ratios = await page.evaluate(() => {
         const style = getComputedStyle(document.documentElement);
+        // Convert each color channel to linear light before weighting it for the contrast calculation.
         const luminance = (hex: string) => {
             const values = hex.trim().replace('#', '').match(/../g)!.map(c => parseInt(c, 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
             return values[0] * .2126 + values[1] * .7152 + values[2] * .0722;
         };
+        // Check every text and background pairing so the lowest contrast determines the result.
         return ['--text-tertiary', '--accent-primary'].flatMap(fg => ['--bg-secondary', '--bg-tertiary', '--bg-hover'].map(bg => {
             const l1 = luminance(style.getPropertyValue(fg)), l2 = luminance(style.getPropertyValue(bg));
             return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);

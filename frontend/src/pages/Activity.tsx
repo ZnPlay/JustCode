@@ -5,14 +5,17 @@ import { getApiErrorMessage, problemsApi } from '../services/apiClient';
 import SubmissionDialog, { submissionLabel } from '../components/SubmissionDialog';
 import './Activity.css';
 
+// Use the same labels and column order in the totals and daily breakdown.
 const metrics: [keyof ActivityCounts, string][] = [
     ['submissions', 'Submissions'], ['accepted', 'Accepted'], ['practicedProblems', 'Problems practiced'], ['solvedProblems', 'Problems solved'],
 ];
 
+// Use the local calendar date because converting to UTC can shift it by a day.
 function localDate(date: Date) {
     return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
+// Only the submission history is split into pages, so totals cover the full filter range.
 function ActivityResults({ filter, page, turnPage }: { filter: ActivityFilter; page: number; turnPage: (page: number) => void }) {
     const [data, setData] = useState<{ history: SubmissionPage; stats: DailyActivity } | null>(null);
     const [error, setError] = useState('');
@@ -22,6 +25,7 @@ function ActivityResults({ filter, page, turnPage }: { filter: ActivityFilter; p
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
         setError('');
+        // Update history and daily counts together so both reflect the same filters.
         const load = async () => {
             try {
                 const [history, stats] = await Promise.all([
@@ -29,6 +33,7 @@ function ActivityResults({ filter, page, turnPage }: { filter: ActivityFilter; p
                 ]);
                 if (controller.signal.aborted) return;
                 setData({ history, stats });
+                // Check again only while this page contains an unfinished submission.
                 if (history.items.some(item => item.state === 'running')) timer = setTimeout(() => void load(), 1500);
             } catch (err) {
                 if (!controller.signal.aborted) setError(getApiErrorMessage(err, 'Unable to load activity.'));
@@ -79,14 +84,17 @@ function ActivityResults({ filter, page, turnPage }: { filter: ActivityFilter; p
     </>;
 }
 
+// Store filters and page numbers in the URL so the Back button restores earlier views.
 export default function Activity() {
     const [params, setParams] = useSearchParams();
+    // Include today and the previous 29 local dates in the initial view.
     const [defaults] = useState(() => {
         const today = new Date();
         const start = new Date(today);
         start.setDate(start.getDate() - 29);
         return { from: localDate(start), to: localDate(today) };
     });
+    // A missing date uses the default, while a blank date removes that limit.
     const filter = useMemo<ActivityFilter>(() => ({
         from: (params.get('from') ?? defaults.from) || undefined,
         to: (params.get('to') ?? defaults.to) || undefined,
@@ -95,6 +103,7 @@ export default function Activity() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }), [params, defaults]);
     const page = Math.max(1, Number(params.get('page')) || 1);
+    // Applying new filters starts a fresh search on the first page.
     const apply = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
@@ -105,6 +114,7 @@ export default function Activity() {
         }
         setParams(next);
     };
+    // Keep the current filters when moving between pages.
     const turnPage = (next: number) => {
         const updated = new URLSearchParams(params);
         updated.set('page', String(next));

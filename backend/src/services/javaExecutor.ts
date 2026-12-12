@@ -9,7 +9,7 @@ import { SandboxRunner } from './sandboxRunner';
 import { cleanupWorkspace, createWorkspace, executeTestcases, ExecutionSummary, parseTestcaseOutput, TestcaseExecution } from './executionUtils';
 import { JAVA_JSON_SUPPORT } from './javaJsonSupport';
 
-// Map metadata type labels to the Java types supported by the generated runner.
+// Translate the problem's type names into the Java types the runner can read and write.
 const JAVA_TYPE_MAP: Record<string, string> = {
     integer: 'int',
     int: 'int',
@@ -43,12 +43,12 @@ const JAVA_TYPE_MAP: Record<string, string> = {
     'list<bool>': 'List<Boolean>',
 };
 
-// Compile the solution with a generated runner in a separate temporary directory.
-// The runner converts supported metadata types to and from JSON.
+// Compile the solution with a generated Java program that calls the requested method.
+// The program reads each test case as JSON and prints the answer as JSON.
 export class JavaExecutor {
     private readonly sandboxRunner = new SandboxRunner();
 
-    // Distinguish compiler diagnostics from startup failures and compilation timeouts.
+    // Report compiler errors separately from timeouts and failures to start the compiler.
     private async compile(workspaceDir: string, timeoutMs: number): Promise<{ success: boolean; status?: 'CE' | 'RE' | 'TLE'; judgeError?: true; error?: string; compilationErrors?: CompilationError[] }> {
         // javac writes class files beside the sources, so compilation needs a writable workspace.
         const result = await this.sandboxRunner.execute({
@@ -74,6 +74,7 @@ export class JavaExecutor {
         return { success: true };
     }
 
+    // Start a fresh Java process for each case so static fields cannot carry over.
     private async runTestcase(workspaceDir: string, testcase: Testcase, timeoutMs: number, returnType?: string): Promise<TestcaseExecution> {
         const startTime = performance.now();
         const result = await this.sandboxRunner.execute({
@@ -87,9 +88,10 @@ export class JavaExecutor {
         return parseTestcaseOutput(result, testcase, Math.round(performance.now() - startTime), returnType);
     }
 
+    // Extract file names, line numbers and messages so the editor can mark compiler errors.
     private parseJavaCompilationErrors(stderr: string): CompilationError[] {
         const errors: CompilationError[] = [];
-        // Match javac diagnostics such as "Solution.java:3: error: cannot find symbol".
+        // Match both errors and warnings from javac.
         const errorRegex = /^(.+?\.java):(\d+):\s*(error|warning):\s*(.+)$/gm;
         let match;
 
@@ -100,7 +102,7 @@ export class JavaExecutor {
             errors.push({
                 file: path.basename(file),
                 line,
-                // Use column 1 because this parser does not extract javac caret positions.
+                // Mark the start of the line because this parser skips the compiler's column marker.
                 column: 1,
                 message: message.trim(),
                 severity: severity as 'error' | 'warning',
@@ -110,6 +112,8 @@ export class JavaExecutor {
         return errors;
     }
 
+    // Check declared numeric inputs before compiling the solution once for all cases.
+    // If params is missing, the default runner checks the array elements at runtime.
     async executeCode(
         userCode: string,
         testcases: Testcase[],
@@ -153,7 +157,7 @@ export class JavaExecutor {
         }
     }
 
-    // Reject types without a matching runner conversion instead of guessing a Java type.
+    // Reject unknown types because the runner needs a matching conversion for each type.
     private mapTypeToJava(typeStr: string): string {
         const t = typeStr.toLowerCase().trim();
         const mapped = Object.prototype.hasOwnProperty.call(JAVA_TYPE_MAP, t) ? JAVA_TYPE_MAP[t] : undefined;
@@ -161,7 +165,7 @@ export class JavaExecutor {
         return mapped;
     }
 
-    // Read each named JSON value and convert it to the declared Java parameter type.
+    // Generate the Java statement that reads one named input into a typed argument.
     private getParseCode(paramName: string, javaType: string, inputKey: string): string {
         switch (javaType) {
             case 'int':
@@ -209,10 +213,10 @@ export class JavaExecutor {
         }
     }
 
-    // Generate a runner from structured metadata rather than parsing the displayed signature.
+    // Build the runner from the problem's method name, parameter list and return type.
     private getRunnerTemplate(metadata?: ProblemMetadata): string {
-        // Missing metadata falls back to sortArray(int[] nums), for legacy sorting problems.
-        // These defaults cannot infer another problem's method signature.
+        // Older sorting problems use sortArray(int[] nums) as the default signature.
+        // Other problems need to supply their own method details.
         if (!metadata?.functionName || !metadata?.params || !metadata?.returnType) {
             console.warn('Missing problem metadata (functionName/params/returnType); using hardcoded defaults');
         }
@@ -220,14 +224,14 @@ export class JavaExecutor {
         const params = metadata?.params || [{ name: 'nums', type: 'int[]' }];
         const returnType = this.mapTypeToJava(metadata?.returnType || 'int[]');
 
-        // Use numbered local names so metadata names cannot collide with runner variables.
+        // Number the arguments so input names cannot clash with the runner's local variables.
         const parseLines = params.map((param, index) =>
             this.getParseCode(`arg${index}`, this.mapTypeToJava(param.type), param.name)).join('\n');
         const argsList = params.map((_, index) => `arg${index}`).join(', ');
 
         return String.raw`import java.util.*;
 import java.nio.charset.StandardCharsets;
-
+// Call the solution once and place its JSON answer between markers so the judge can separate it from logs.
 public class Runner {
     public static void main(String[] args) {
         try {
@@ -247,11 +251,11 @@ ${parseLines}
     }
 
 ${JAVA_JSON_SUPPORT}
-
+    // Reject fractions and numbers outside the int range instead of silently changing their value.
     static int checkedInt(Object value) {
         return ((java.math.BigDecimal) value).intValueExact();
     }
-
+    // Convert directly from the decimal value to preserve all 64 bits of a long.
     static long checkedLong(Object value) {
         return ((java.math.BigDecimal) value).longValueExact();
     }
@@ -263,42 +267,42 @@ ${JAVA_JSON_SUPPORT}
         for (int i = 0; i < list.size(); i++) arr[i] = checkedInt(list.get(i));
         return arr;
     }
-    
+    // Check each element before storing it in a 64-bit integer array.
     static long[] toLongArray(java.util.List<?> list) {
         if (list == null) return null;
         long[] arr = new long[list.size()];
         for (int i = 0; i < list.size(); i++) arr[i] = checkedLong(list.get(i));
         return arr;
     }
-    
+    // Convert each JSON number to the double precision used for floating point inputs.
     static double[] toDoubleArray(java.util.List<?> list) {
         if (list == null) return null;
         double[] arr = new double[list.size()];
         for (int i = 0; i < list.size(); i++) arr[i] = ((Number) list.get(i)).doubleValue();
         return arr;
     }
-    
+    // A primitive boolean array requires a true or false value at every index.
     static boolean[] toBooleanArray(java.util.List<?> list) {
         if (list == null) return null;
         boolean[] arr = new boolean[list.size()];
         for (int i = 0; i < list.size(); i++) arr[i] = (Boolean) list.get(i);
         return arr;
     }
-    
+    // Keep null entries because Java strings are references.
     static String[] toStringArray(java.util.List<?> list) {
         if (list == null) return null;
         String[] arr = new String[list.size()];
         for (int i = 0; i < list.size(); i++) arr[i] = (String) list.get(i);
         return arr;
     }
-    
+    // Take the first UTF-16 unit of each string because a Java char holds one unit.
     static char[] toCharArray(java.util.List<?> list) {
         if (list == null) return null;
         char[] arr = new char[list.size()];
         for (int i = 0; i < list.size(); i++) arr[i] = ((String) list.get(i)).charAt(0);
         return arr;
     }
-    
+    // Convert each row separately so rows can have different lengths.
     static int[][] toInt2DArray(java.util.List<?> list) {
         if (list == null) return null;
         int[][] arr = new int[list.size()][];
@@ -307,7 +311,7 @@ ${JAVA_JSON_SUPPORT}
         }
         return arr;
     }
-    
+    // Apply the same single-character rule to every row of the grid.
     static char[][] toChar2DArray(java.util.List<?> list) {
         if (list == null) return null;
         char[][] arr = new char[list.size()][];
@@ -316,7 +320,7 @@ ${JAVA_JSON_SUPPORT}
         }
         return arr;
     }
-    
+    // Keep empty rows and null rows distinct when building the string grid.
     static String[][] toString2DArray(java.util.List<?> list) {
         if (list == null) return null;
         String[][] arr = new String[list.size()][];
@@ -325,35 +329,35 @@ ${JAVA_JSON_SUPPORT}
         }
         return arr;
     }
-    
+    // Keep null list entries and check the range of each integer.
     static List<Integer> toIntegerList(java.util.List<?> list) {
         if (list == null) return null;
         List<Integer> result = new ArrayList<>(list.size());
         for (Object o : list) result.add(o == null ? null : checkedInt(o));
         return result;
     }
-    
+    // Copy string values in input order, including null entries.
     static List<String> toStringList(java.util.List<?> list) {
         if (list == null) return null;
         List<String> result = new ArrayList<>(list.size());
         for (Object o : list) result.add((String) o);
         return result;
     }
-    
+    // A list of Boolean objects can hold null as well as true and false.
     static List<Boolean> toBooleanList(java.util.List<?> list) {
         if (list == null) return null;
         List<Boolean> result = new ArrayList<>(list.size());
         for (Object o : list) result.add((Boolean) o);
         return result;
     }
-    
+    // Check each inner list with the same rules as a single list of integers.
     static List<List<Integer>> toIntegerListList(java.util.List<?> list) {
         if (list == null) return null;
         List<List<Integer>> result = new ArrayList<>(list.size());
         for (Object o : list) result.add(toIntegerList((java.util.List<?>) o));
         return result;
     }
-    
+    // Build each inner list separately to preserve the original grouping of strings.
     static List<List<String>> toStringListList(java.util.List<?> list) {
         if (list == null) return null;
         List<List<String>> result = new ArrayList<>(list.size());

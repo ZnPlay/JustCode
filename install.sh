@@ -3,13 +3,16 @@
 # Stop on unhandled command failures, unset variables, and failed pipelines.
 set -euo pipefail
 
+# Run the installer from its own directory even when the caller starts it elsewhere.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
+# Report the problem to standard error and stop before the next installation step.
 die() {
     echo "錯誤：$*" >&2
     exit 1
 }
 
+# Check whether the shell can find each required tool before asking for its version.
 command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
@@ -24,6 +27,7 @@ echo "=== JustCode 安裝指令 ==="
 echo ""
 
 echo "檢查環境..."
+# Install as the current user so later updates can write to node_modules without sudo.
 if (( EUID == 0 )); then
     die "請不要以 root/sudo 執行；npm install 可能產生 root 擁有的 node_modules。請改用一般使用者執行。"
 fi
@@ -36,6 +40,7 @@ if ! command_exists npm; then
     die "未找到 npm。請確認 Node.js 安裝包含 npm，或修正 PATH 後再執行。"
 fi
 
+# Extract the major version from the version string printed by Node.js.
 NODE_VERSION="$(node -v)"
 NPM_VERSION="$(npm -v)"
 NODE_MAJOR="${NODE_VERSION#v}"
@@ -44,7 +49,7 @@ if ! [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]]; then
     die "無法解析 Node.js 版本：$NODE_VERSION"
 fi
 
-# The SQLite binding requires Node.js 22 or later.
+# JustCode requires Node.js 22 or later.
 if (( NODE_MAJOR < 22 )); then
     die "JustCode 需要 Node.js 22 以上版本（當前：$NODE_VERSION）。"
 fi

@@ -7,9 +7,10 @@ import ProblemList from './pages/ProblemList';
 import ProblemDetail from './pages/ProblemDetail';
 import './index.css';
 
+// Keep navigation and the warning about unsaved drafts active across all pages.
 function App() {
     useEffect(() => {
-        // Failed saves remain recoverable across route changes in this tab.
+        // Closing or reloading this tab can lose drafts from previously opened problems.
         const warnUnsavedProgress = (event: BeforeUnloadEvent) => {
             if (problemsApi.hasUnsavedProgress()) {
                 event.preventDefault();

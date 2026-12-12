@@ -8,15 +8,19 @@ import { ExecutionResult, Testcase, TestcaseResult } from '../types';
 import { MAX_OUTPUT_LENGTH, RESULT_SEPARATOR, RESULT_END_SEPARATOR, TESTCASE_TIMEOUT_MS } from '../constants';
 import { deferWorkspaceCleanup, hasPendingContainer, SandboxCommandResult } from './sandboxRunner';
 
+// Use judgeError to flag failures in the test data or judge itself.
 export type ExecutionSummary = ExecutionResult & { totalTestcases: number; passedTestcases: number; judgeError?: true };
+// Keep each case's debug text separate so the judge can discard it for hidden cases.
 export type TestcaseExecution = { result: TestcaseResult; debugOutput: string; infrastructureError?: string };
 
+// Give each submission its own temporary directory so simultaneous runs cannot overwrite files.
 export async function createWorkspace(): Promise<string> {
     const root = path.join(process.cwd(), 'temp');
     await fs.mkdir(root, { recursive: true });
     return fs.mkdtemp(path.join(root, 'judge-'));
 }
 
+// Wait to delete files if a Docker container may still be using them.
 export async function cleanupWorkspace(workspaceDir: string): Promise<void> {
     if (hasPendingContainer(workspaceDir)) { deferWorkspaceCleanup(workspaceDir); return; }
     try {
@@ -26,8 +30,9 @@ export async function cleanupWorkspace(workspaceDir: string): Promise<void> {
     }
 }
 
+// Compare arrays in order and objects by key, regardless of key order.
 function jsonValuesEqual(expected: unknown, actual: unknown): boolean {
-    // JSON numbers have no distinct signed-zero value for judge comparisons.
+    // Treat both signs of zero as equal and compare BigInt with Number only for safe integers.
     if (expected === actual) return true;
     if (typeof expected === 'bigint' && typeof actual === 'number' && Number.isSafeInteger(actual)) return expected === BigInt(actual);
     if (typeof actual === 'bigint' && typeof expected === 'number' && Number.isSafeInteger(expected)) return actual === BigInt(expected);
@@ -44,15 +49,16 @@ function jsonValuesEqual(expected: unknown, actual: unknown): boolean {
         Object.prototype.hasOwnProperty.call(actualObject, key) && jsonValuesEqual(expectedObject[key], actualObject[key]));
 }
 
+// Check the process status before comparing the runner's answer with the expected value.
 export function parseTestcaseOutput(
     processResult: SandboxCommandResult,
     testcase: Testcase,
     executionTime: number,
     returnType?: string
 ): TestcaseExecution {
-    // Only the bounded payload belongs to the result. Logs before and after it
-    // remain debug output, including shutdown hooks and Python atexit handlers.
-    // This framing separates output, not hostile code running in the same process.
+    // Read the single JSON line between the last complete pair of markers.
+    // Keep standard output outside those markers as debug text, including logs printed at exit.
+    // The solution shares the runner's process and can print these markers too.
     const frames = new RegExp(`${RESULT_SEPARATOR}\\r?\\n([^\\r\\n]*)\\r?\\n${RESULT_END_SEPARATOR}(?:\\r?\\n|$)`, 'g');
     let frame: RegExpExecArray | null = null;
     for (const candidate of processResult.stdout.matchAll(frames)) frame = candidate;
@@ -88,6 +94,7 @@ export function parseTestcaseOutput(
     return { result, debugOutput, infrastructureError: processResult.infrastructureError };
 }
 
+// Run cases in order and track the total passed even when some results must stay hidden.
 export async function executeTestcases(
     testcases: Testcase[],
     showHiddenInputs: boolean,
@@ -98,7 +105,7 @@ export async function executeTestcases(
     if (testcases.length === 0) {
         return { status: 'RE', judgeError: true, message: 'No testcases available', testcaseResults: [], totalTestcases: 0, passedTestcases: 0 };
     }
-    // Visible testcases must precede hidden testcases; this count marks their boundary.
+    // Visible cases come first, so their count is the index of the first hidden case.
     const hiddenStart = Math.max(0, Math.min(visibleTestcaseCount, testcases.length));
     const results: TestcaseResult[] = [];
     const debugOutputs: string[] = [];
@@ -120,19 +127,19 @@ export async function executeTestcases(
         if (!hidden && debugOutput && debugBytes < MAX_OUTPUT_LENGTH) {
             const text = Buffer.from(`${debugOutputs.length ? '\n\n' : ''}[Testcase ${i + 1}]\n${debugOutput}`);
             const kept = text.subarray(0, MAX_OUTPUT_LENGTH - debugBytes);
-            // Discard an incomplete final code point instead of inserting replacement bytes.
+            // Drop any partial UTF-8 character at the byte limit to keep the final text readable.
             debugOutputs.push(new StringDecoder('utf8').write(kept));
             debugBytes += kept.length;
         }
-        // Hidden stdout and exception messages can reveal the input just as directly
-        // as input/expected/actual fields, so only expose status and timing.
+        // Logs and error messages can also reveal hidden inputs.
+        // Show only the case number, status and elapsed time for a hidden failure.
         const visibleResult = hidden ? {
             index: result.index,
             status: result.status,
             executionTime: result.executionTime,
         } : result;
-        // Keep counting passes after failures until the submission deadline.
-        // Return results for executed visible cases, but only the first hidden failure.
+        // Keep counting passes after a failure while time remains.
+        // Include each visible result and only the first hidden failure.
         if (result.status === 'Passed') passed++;
         else if (!firstFailure) firstFailure = visibleResult;
         if (!hidden) results.push(visibleResult);
@@ -149,8 +156,8 @@ export async function executeTestcases(
 
     let status: ExecutionSummary['status'] = 'AC';
     let message = 'Accepted';
-    // The submission deadline takes precedence over earlier testcase failures.
-    // Otherwise, report the first failing testcase in execution order.
+    // A judge failure takes priority over a missed submission deadline.
+    // If neither occurred, the first failing case determines the verdict.
     if (infrastructureFailure) {
         status = 'RE';
         message = infrastructureFailure;

@@ -1,6 +1,7 @@
 import { visit } from 'unist-util-visit';
 import type { Parent, Root, RootContent } from 'mdast';
 
+// Store each language and its code together so React can render one tab per language.
 interface CodeGroup extends Parent {
     type: 'codeGroup';
     children: [];
@@ -11,15 +12,17 @@ interface CodeGroup extends Parent {
 }
 
 declare module 'mdast' {
+    // Allow a group of examples at the top level of a Markdown document.
     interface RootContentMap {
         codeGroup: CodeGroup;
     }
+    // Allow the same tabs inside a block such as a list item.
     interface BlockContentMap {
         codeGroup: CodeGroup;
     }
 }
 
-// Group adjacent fenced blocks with distinct language labels into editorial tabs.
+// Group neighboring code blocks into tabs when each has a different language label.
 export default function remarkCodeGroup() {
     return (tree: Root) => {
         visit(tree, node => {
@@ -42,7 +45,7 @@ export default function remarkCodeGroup() {
                 const languages = new Set<string>();
                 while (index < children.length) {
                     const current = children[index];
-                    // A repeated language starts a new group so separate examples do not become duplicate tabs.
+                    // Start a new group if the same language appears again.
                     if (current.type !== 'code' || !current.lang || languages.has(current.lang)) break;
                     group.push({ lang: current.lang, value: current.value });
                     languages.add(current.lang);
@@ -60,13 +63,12 @@ export default function remarkCodeGroup() {
                         children: [],
                     });
                 } else {
-                    // Keep the original node, including meta, position, and
-                    // plugin data that would be lost by reconstructing it.
+                    // Keep the original block so its source position and plugin data survive.
                     replacement?.push(child);
                 }
             }
 
-            // Most Markdown parents contain no groups; leave their arrays intact.
+            // Replace the child list only if we grouped at least two code blocks.
             if (replacement) parent.children = replacement;
         });
     };

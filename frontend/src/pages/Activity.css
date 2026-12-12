@@ -2,6 +2,7 @@
 .activity-page h2 { font-size: 18px; line-height: 1.4; margin: 24px 0 10px; }
 .activity-page header p, .activity-empty, .submission-timings dt { color: var(--text-secondary); }
 .activity-page header p { margin-top: 4px; font-size: 13px; }
+/* Allow filters to wrap as a group when the window narrows. */
 .activity-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 20px 0; }
 .activity-filters label { display: grid; gap: 4px; font-size: 13px; }
 .activity-filters input, .activity-filters select, .activity-button {
@@ -14,11 +15,13 @@
 .activity-button:disabled { opacity: .55; cursor: default; }
 .activity-button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: white; }
 .activity-button.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
+/* Fit as many totals as the row can hold while keeping each label readable. */
 .activity-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 1px; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--border-color); }
 .activity-counts div { padding: 12px 16px; background: var(--bg-secondary); }
 .activity-counts dt { font-size: 13px; color: var(--text-secondary); }
 .activity-counts dd { margin-top: 4px; font-size: 24px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; }
 .activity-page table { width: 100%; border-collapse: collapse; background: var(--bg-secondary); font-size: 15px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+/* Scroll wide tables inside their own containers so the rest of the page stays in view. */
 .activity-table-wrap { overflow: auto; border: 1px solid var(--border-color); border-radius: 8px; }
 .activity-page th, .activity-page td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border-color); }
 .activity-page thead { background: var(--bg-tertiary); color: var(--text-secondary); font-size: 13px; }
@@ -30,6 +33,7 @@
 .verdict-ac { color: var(--status-ac); }
 .activity-pagination, .submission-code-title { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .legacy-note { color: var(--accent-yellow); margin: 8px 0; }
+/* Let lengthy submissions scroll inside the dialog while the history page stays in place. */
 dialog.submission-dialog { width: min(780px, 92vw); max-height: 85vh; overflow-y: auto; }
 .submission-body { padding: 16px 20px; }
 .submission-body h3 { font-size: 16px; }
@@ -37,6 +41,7 @@ dialog.submission-dialog { width: min(780px, 92vw); max-height: 85vh; overflow-y
 .submission-code-title { justify-content: space-between; }
 .submission-code-title .code-copy-btn { position: static; opacity: 1; }
 .submission-code { overflow: auto; background: var(--bg-primary); border-radius: 6px; padding: 12px; margin: 8px 0; }
+/* Keep the filters compact on phones and let the table scroll sideways. */
 @media (max-width:600px) {
     .activity-filters label { min-width: 0; flex: 1 1 42%; }
     .activity-filters input, .activity-filters select { width: 100%; min-width: 0; }

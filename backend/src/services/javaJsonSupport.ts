@@ -1,6 +1,6 @@
-// The generated workspace has no dependency manager. Keep one JSON codec for all
-// supported Java types so strings, nulls, arrays and lists share escaping rules.
-// String.raw preserves Java escape sequences when this fragment is inserted into Runner.java.
+// The generated Java program must read and write JSON without external libraries.
+// Use the same escaping rules for strings on their own and inside arrays or lists.
+// String.raw keeps backslashes intact when TypeScript inserts this code into Runner.java.
 export const JAVA_JSON_SUPPORT = String.raw`
     @SuppressWarnings("unchecked")
     static Map<String, Object> parseJson(String json) {
@@ -12,24 +12,24 @@ export const JAVA_JSON_SUPPORT = String.raw`
         }
         return (Map<String, Object>) value;
     }
-
+    // Keep one position in the input as the parser enters and leaves nested values.
     static final class JsonParser {
         final String json;
         int index;
 
         JsonParser(String json) { this.json = json; }
-
+        // Skip spaces between JSON values while preserving spaces inside strings.
         void skipWhitespace() {
             while (index < json.length() && Character.isWhitespace(json.charAt(index))) index++;
         }
-
+        // Report the current parser position, which advances past a mismatched character.
         void expect(char expected) {
             skipWhitespace();
             if (index >= json.length() || json.charAt(index++) != expected) {
                 throw new IllegalArgumentException("Invalid JSON at index " + index);
             }
         }
-
+        // Advance past an optional character only when it matches.
         boolean consume(char value) {
             skipWhitespace();
             if (index < json.length() && json.charAt(index) == value) {
@@ -38,7 +38,7 @@ export const JAVA_JSON_SUPPORT = String.raw`
             }
             return false;
         }
-
+        // Use the first character to identify the value and read nested objects and arrays recursively.
         Object readValue() {
             skipWhitespace();
             if (index >= json.length()) throw new IllegalArgumentException("Unexpected end of JSON");
@@ -71,10 +71,10 @@ export const JAVA_JSON_SUPPORT = String.raw`
             int start = index;
             while (index < json.length() && "-+0123456789.eE".indexOf(json.charAt(index)) >= 0) index++;
             String number = json.substring(start, index);
-            // Preserve the token before converting according to the declared parameter type.
+            // Keep every digit until we know which Java type the parameter needs.
             return new java.math.BigDecimal(number);
         }
-
+        // Decode escaped characters and stop only at a closing quote that is not escaped.
         String readString() {
             expect('"');
             StringBuilder value = new StringBuilder();
@@ -106,13 +106,13 @@ export const JAVA_JSON_SUPPORT = String.raw`
             throw new IllegalArgumentException("Unterminated JSON string");
         }
     }
-
+    // Build the complete JSON answer before the runner prints its result markers.
     static String toJson(Object value) {
         StringBuilder output = new StringBuilder();
         appendJson(output, value);
         return output.toString();
     }
-
+    // Write arrays and lists one item at a time using the same rules for nested values.
     static void appendJson(StringBuilder output, Object value) {
         if (value == null) { output.append("null"); return; }
         if (value instanceof String || value instanceof Character) {
@@ -145,7 +145,7 @@ export const JAVA_JSON_SUPPORT = String.raw`
             throw new IllegalArgumentException("Unsupported result type: " + value.getClass().getName());
         }
     }
-
+    // Escape quotes, backslashes and control characters so the answer stays on one JSON line.
     static void appendJsonString(StringBuilder output, String value) {
         output.append('"');
         for (int i = 0; i < value.length(); i++) {
@@ -160,7 +160,7 @@ export const JAVA_JSON_SUPPORT = String.raw`
                 case '\t': output.append("\\t"); break;
                 default:
                     if (ch < 32 || Character.isSurrogate(ch)) {
-                        // Escaping surrogate code units also preserves unpaired JSON surrogates.
+                        // Escape each half of a UTF-16 pair so even a lone half survives the conversion to JSON.
                         String hex = Integer.toHexString(ch);
                         output.append("\\u");
                         for (int padding = hex.length(); padding < 4; padding++) output.append('0');
